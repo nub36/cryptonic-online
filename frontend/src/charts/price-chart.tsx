@@ -11,10 +11,20 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "../components-ui/badge";
+import { SegmentedControl } from "../components-ui/segmented-control";
 import { apiGet } from "../lib/api";
 import { formatPrice } from "../lib/format";
 import { useTerminalStore } from "../stores/terminal-store";
-import type { Candle, TradingSignal } from "../types";
+import type { Candle, Timeframe } from "../types";
+
+const timeframeOptions: Array<{ value: Timeframe; label: string }> = [
+  { value: "1m", label: "1m" },
+  { value: "5m", label: "5m" },
+  { value: "15m", label: "15m" },
+  { value: "1h", label: "1H" },
+  { value: "4h", label: "4H" },
+  { value: "1d", label: "1D" }
+];
 
 export function PriceChart() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -27,6 +37,7 @@ export function PriceChart() {
   const [error, setError] = useState<string>();
   const selected = useTerminalStore((state) => state.selected);
   const signals = useTerminalStore((state) => state.signals);
+  const selectMarket = useTerminalStore((state) => state.selectMarket);
 
   const activeSignal = useMemo(
     () =>
@@ -199,53 +210,62 @@ export function PriceChart() {
 
   const latest = candles.at(-1);
   return (
-    <div className="flex h-full min-h-[520px] flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="font-mono text-base font-semibold text-white">{selected.symbol}</h2>
-            <Badge tone="blue">{selected.exchange}</Badge>
-            <Badge>{selected.timeframe}</Badge>
-          </div>
-          <div className="mt-1 flex items-center gap-3">
-            <span className="font-mono text-lg text-slate-100">
-              {latest ? formatPrice(latest.close) : "—"}
-            </span>
-            {activeSignal ? (
-              <span
-                className={
-                  activeSignal.direction === "dump"
-                    ? "text-xs font-medium text-terminal-red"
-                    : "text-xs font-medium text-terminal-green"
-                }
-              >
-                {activeSignal.direction === "dump" ? "▼ SHORT BIAS" : "▲ LONG BIAS"}
+    <div className="flex min-h-[430px] flex-col sm:min-h-[520px]">
+      <div className="border-b border-white/[0.06] px-3 py-3 sm:px-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate font-mono text-base font-semibold text-white">{selected.symbol}</h2>
+              <Badge tone="blue">{selected.exchange}</Badge>
+              <Badge>{selected.timeframe}</Badge>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              <span className="font-mono text-lg text-slate-100">
+                {latest ? formatPrice(latest.close) : "—"}
               </span>
-            ) : null}
+              {activeSignal ? (
+                <span
+                  className={
+                    activeSignal.direction === "dump"
+                      ? "text-xs font-medium text-terminal-red"
+                      : "text-xs font-medium text-terminal-green"
+                  }
+                >
+                  {activeSignal.direction === "dump" ? "▼ SHORT BIAS" : "▲ LONG BIAS"}
+                </span>
+              ) : null}
+            </div>
           </div>
+          {activeSignal ? (
+            <div className="grid w-full grid-cols-2 gap-2 text-right font-mono text-[9px] sm:w-auto sm:grid-cols-4 sm:text-[10px]">
+              <div>
+                <div className="text-slate-600">ENTRY</div>
+                <div className="text-blue-300">{formatPrice(activeSignal.entryPrice)}</div>
+              </div>
+              <div>
+                <div className="text-slate-600">TP1</div>
+                <div className="text-terminal-green">{formatPrice(activeSignal.tp1)}</div>
+              </div>
+              <div>
+                <div className="text-slate-600">TP2</div>
+                <div className="text-terminal-green">{formatPrice(activeSignal.tp2)}</div>
+              </div>
+              <div>
+                <div className="text-slate-600">SL</div>
+                <div className="text-terminal-red">{formatPrice(activeSignal.stopLoss)}</div>
+              </div>
+            </div>
+          ) : null}
         </div>
-        {activeSignal ? (
-          <div className="grid grid-cols-4 gap-2 text-right font-mono text-[10px]">
-            <div>
-              <div className="text-slate-600">ENTRY</div>
-              <div className="text-blue-300">{formatPrice(activeSignal.entryPrice)}</div>
-            </div>
-            <div>
-              <div className="text-slate-600">TP1</div>
-              <div className="text-terminal-green">{formatPrice(activeSignal.tp1)}</div>
-            </div>
-            <div>
-              <div className="text-slate-600">TP2</div>
-              <div className="text-terminal-green">{formatPrice(activeSignal.tp2)}</div>
-            </div>
-            <div>
-              <div className="text-slate-600">SL</div>
-              <div className="text-terminal-red">{formatPrice(activeSignal.stopLoss)}</div>
-            </div>
-          </div>
-        ) : null}
+        <div className="mt-2 overflow-hidden">
+          <SegmentedControl<Timeframe>
+            value={selected.timeframe}
+            options={timeframeOptions}
+            onChange={(timeframe) => selectMarket({ ...selected, timeframe })}
+          />
+        </div>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-[300px] flex-1">
         <div ref={containerRef} className="absolute inset-0" />
         {loading ? (
           <div className="absolute inset-0 flex items-center justify-center bg-terminal-900/50 text-xs text-slate-500">
@@ -253,7 +273,7 @@ export function PriceChart() {
           </div>
         ) : null}
         {error ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-terminal-900/80 text-xs text-terminal-red">
+          <div className="absolute inset-0 flex items-center justify-center bg-terminal-900/80 px-4 text-center text-xs text-terminal-red">
             {error}
           </div>
         ) : null}

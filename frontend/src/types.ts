@@ -87,6 +87,8 @@ export interface TerminalFilters {
   min24hVolumeUsdt: number;
   minVolatilityPercent: number;
   timeframe: Timeframe;
+  signalTimeframe: Timeframe | "all";
+  minSignalVolumeRatio: number;
   search: string;
   signalDirection: SignalDirection | "all";
   signalStatus: SignalStatus | "all";

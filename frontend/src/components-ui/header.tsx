@@ -1,28 +1,31 @@
-import { Activity, BellRing, Database, Settings2, Wifi, WifiOff } from "lucide-react";
+import { Activity, BellRing, Database, Settings2, SlidersHorizontal, Wifi, WifiOff } from "lucide-react";
 import { useTerminalStore } from "../stores/terminal-store";
 import { Button } from "./button";
 import { NotificationBell } from "./notification-bell";
 
-export function Header() {
+export function Header({ onOpenFilters }: { onOpenFilters: () => void }) {
   const connected = useTerminalStore((state) => state.connected);
   const markets = useTerminalStore((state) => state.markets);
   const setSettingsOpen = useTerminalStore((state) => state.setSettingsOpen);
+
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-terminal-950/90 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-[1800px] items-center justify-between px-4 lg:px-6">
-        <div className="flex items-center gap-3">
-          <div className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-terminal-cyan/25 bg-terminal-cyan/10 shadow-glow">
-            <Activity className="h-5 w-5 text-terminal-cyan" />
+    <header className="sticky top-0 z-50 overflow-x-hidden border-b border-white/[0.07] bg-terminal-950/95 backdrop-blur-xl">
+      <div className="mx-auto flex h-14 max-w-[1800px] items-center justify-between gap-2 px-3 sm:h-16 sm:px-4 lg:px-6">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-terminal-cyan/25 bg-terminal-cyan/10 shadow-glow sm:h-9 sm:w-9">
+            <Activity className="h-4 w-4 text-terminal-cyan sm:h-5 sm:w-5" />
             <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-terminal-950 bg-terminal-green" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold uppercase tracking-[0.22em] text-white">Cryptonic</h1>
-              <span className="rounded border border-terminal-amber/20 bg-terminal-amber/10 px-1.5 py-0.5 text-[7px] font-bold uppercase tracking-[0.16em] text-terminal-amber">
+              <h1 className="truncate text-sm font-bold uppercase tracking-[0.18em] text-white sm:tracking-[0.22em]">
+                Cryptonic
+              </h1>
+              <span className="hidden rounded border border-terminal-amber/20 bg-terminal-amber/10 px-1.5 py-0.5 text-[7px] font-bold uppercase tracking-[0.16em] text-terminal-amber sm:inline-block">
                 Pro Terminal
               </span>
             </div>
-            <div className="mt-0.5 text-[8px] uppercase tracking-[0.18em] text-slate-600">
+            <div className="hidden mt-0.5 text-[8px] uppercase tracking-[0.18em] text-slate-600 sm:block">
               Crypto intelligence · pump / dump · liquidations
             </div>
           </div>
@@ -45,12 +48,27 @@ export function Header() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <NotificationBell />
-          <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Настройки">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="sm:hidden"
+            onClick={onOpenFilters}
+            aria-label="Фильтры рынка"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="hidden sm:inline-flex"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Настройки"
+          >
             <Settings2 className="h-4 w-4" />
           </Button>
-          <Button variant="primary" size="sm" className="ml-2 hidden sm:inline-flex">
+          <Button variant="primary" size="sm" className="ml-1 hidden sm:inline-flex">
             <Activity className="h-3.5 w-3.5" />
             Live Analytics
           </Button>

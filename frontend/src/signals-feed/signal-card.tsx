@@ -49,7 +49,7 @@ export function SignalCard({
           <span className="font-mono text-[10px] text-slate-500">{signal.confidence}% confidence</span>
         </div>
       </div>
-      <div className="mt-3 grid grid-cols-4 gap-2 rounded-lg bg-terminal-950/45 p-2 font-mono text-[9px]">
+      <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-terminal-950/45 p-2 font-mono text-[9px] sm:grid-cols-4">
         <div>
           <div className="text-slate-600">ENTRY</div>
           <div className="mt-0.5 text-blue-300">{formatPrice(signal.entryPrice)}</div>
@@ -67,7 +67,7 @@ export function SignalCard({
           <div className="mt-0.5 text-terminal-red">{formatPrice(signal.stopLoss)}</div>
         </div>
       </div>
-      <div className="mt-2.5 flex items-center justify-between text-[9px] text-slate-500">
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[9px] text-slate-500">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
             <Droplets className="h-3 w-3" /> VOL {signal.volumeRatio.toFixed(1)}x

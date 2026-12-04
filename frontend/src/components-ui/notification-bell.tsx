@@ -30,7 +30,7 @@ export function NotificationBell() {
         ) : null}
       </Button>
       {open ? (
-        <div className="absolute right-0 top-11 z-40 w-80 rounded-xl border border-white/10 bg-terminal-850/95 p-3 shadow-panel backdrop-blur">
+        <div className="absolute right-0 top-11 z-[80] w-[min(20rem,calc(100vw-1.5rem))] rounded-xl border border-white/10 bg-terminal-850/95 p-3 shadow-panel backdrop-blur">
           <div className="flex items-center justify-between">
             <div className="text-xs font-semibold text-white">Центр уведомлений</div>
             <Button variant="ghost" size="sm" onClick={toggleSound} aria-label="Звук">

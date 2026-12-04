@@ -48,6 +48,8 @@ const defaultFilters: TerminalFilters = {
   min24hVolumeUsdt: 10_000_000,
   minVolatilityPercent: 0,
   timeframe: "5m",
+  signalTimeframe: "all",
+  minSignalVolumeRatio: 0,
   search: "",
   signalDirection: "all",
   signalStatus: "all"

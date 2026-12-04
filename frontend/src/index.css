@@ -83,3 +83,10 @@ table {
     transition-duration: 0.01ms !important;
   }
 }
+
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
