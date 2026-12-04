@@ -58,7 +58,7 @@ export function hasNoCounterShadow(candle: Candle, direction: "pump" | "dump"): 
   return counterShadow <= range * 0.001;
 }
 
-export function calculateEma(values: number[], period: 20): number {
+export function calculateEma(values: number[], period: number): number {
   if (values.length === 0) return 0;
   const multiplier = 2 / (period + 1);
   let ema = values[0];
@@ -66,4 +66,65 @@ export function calculateEma(values: number[], period: 20): number {
     ema = values[index] * multiplier + ema * (1 - multiplier);
   }
   return ema;
+}
+
+export interface BollingerSnapshot {
+  upper: number;
+  middle: number;
+  lower: number;
+  bandwidth: number;
+}
+
+export function calculateBollingerSnapshot(
+  candles: readonly Candle[],
+  index: number,
+  period = 20,
+  multiplier = 2
+): BollingerSnapshot | undefined {
+  if (index < period - 1 || period <= 1) return undefined;
+  const values = candles.slice(index - period + 1, index + 1).map((candle) => candle.close);
+  const middle = average(values);
+  const variance = average(values.map((value) => (value - middle) ** 2));
+  const deviation = Math.sqrt(variance);
+  const upper = middle + multiplier * deviation;
+  const lower = middle - multiplier * deviation;
+  return {
+    upper,
+    middle,
+    lower,
+    bandwidth: middle > 0 ? (upper - lower) / middle : 0
+  };
+}
+
+export function calculateRsi(candles: readonly Candle[], period = 14): number | undefined {
+  if (candles.length <= period) return undefined;
+  let averageGain = 0;
+  let averageLoss = 0;
+  for (let index = 1; index <= period; index += 1) {
+    const change = candles[index].close - candles[index - 1].close;
+    averageGain += Math.max(change, 0);
+    averageLoss += Math.max(-change, 0);
+  }
+  averageGain /= period;
+  averageLoss /= period;
+  for (let index = period + 1; index < candles.length; index += 1) {
+    const change = candles[index].close - candles[index - 1].close;
+    averageGain = (averageGain * (period - 1) + Math.max(change, 0)) / period;
+    averageLoss = (averageLoss * (period - 1) + Math.max(-change, 0)) / period;
+  }
+  if (averageGain === 0 && averageLoss === 0) return 50;
+  if (averageLoss === 0) return 100;
+  return 100 - 100 / (1 + averageGain / averageLoss);
+}
+
+export function calculateWickRatio(
+  candle: Candle,
+  direction: "pump" | "dump"
+): number {
+  const range = candle.high - candle.low;
+  if (range <= 0) return 0;
+  const wick = direction === "pump"
+    ? Math.min(candle.open, candle.close) - candle.low
+    : candle.high - Math.max(candle.open, candle.close);
+  return Math.max(0, wick) / range;
 }

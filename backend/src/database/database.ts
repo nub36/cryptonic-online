@@ -24,6 +24,7 @@ type SignalRow = {
   direction: TradingSignal["direction"];
   type: TradingSignal["type"];
   detector_type: TradingSignal["detectorType"];
+  strategy: TradingSignal["strategy"];
   priority: TradingSignal["priority"];
   confidence: number;
   entry_price: number;
@@ -57,6 +58,7 @@ type SignalQueryOptions = {
   timeframe?: string;
   mode?: TradingSignal["mode"];
   type?: TradingSignal["type"];
+  strategy?: TradingSignal["strategy"];
   from?: number;
   to?: number;
 };
@@ -72,6 +74,7 @@ type LifecyclePatch = {
 const migrationColumns: Record<string, string> = {
   mode: "TEXT NOT NULL DEFAULT 'scalp'",
   detector_type: "TEXT NOT NULL DEFAULT 'volume_price'",
+  strategy: "TEXT NOT NULL DEFAULT 'bollinger_breakout'",
   priority: "TEXT NOT NULL DEFAULT 'normal'",
   rvol: "REAL NOT NULL DEFAULT 0",
   candle_body_ratio: "REAL NOT NULL DEFAULT 0",
@@ -104,12 +107,14 @@ export class TerminalDatabase {
         `INSERT INTO signals (
           id, created_at, updated_at, exchange, symbol, timeframe, mode, direction, type,
           detector_type, priority, confidence, entry_price, stop_loss, tp1, tp2, tp3, atr,
+          strategy, priority, confidence, entry_price, stop_loss, tp1, tp2, tp3, atr,
           rvol, volume_ratio, candle_body_ratio, btc_trend, liquidation_volume_60s,
           mae_percent, mfe_percent, duration_minutes, expires_at, price_change_percent,
           status, tp_hit, metadata
         ) VALUES (
           @id, @createdAt, @updatedAt, @exchange, @symbol, @timeframe, @mode, @direction, @type,
           @detectorType, @priority, @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr,
+          @strategy, @priority, @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr,
           @rvol, @volumeRatio, @candleBodyRatio, @btcTrend, @liquidationVolume60s,
           @maePercent, @mfePercent, @durationMinutes, @expiresAt, @priceChangePercent,
           @status, @tpHit, @metadata
@@ -154,7 +159,8 @@ export class TerminalDatabase {
       ["status", "status"],
       ["timeframe", "timeframe"],
       ["mode", "mode"],
-      ["type", "type"]
+      ["type", "type"],
+      ["strategy", "strategy"]
     ] as const) {
       const value = options[key];
       if (value) {
@@ -216,6 +222,10 @@ export class TerminalDatabase {
       conditions.push("mode = @mode");
       params.mode = options.mode;
     }
+    if (options.strategy) {
+      conditions.push("strategy = @strategy");
+      params.strategy = options.strategy;
+    }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const row = this.database
       .prepare(
@@ -272,6 +282,7 @@ export class TerminalDatabase {
       "mode",
       "type",
       "detector_type",
+      "strategy",
       "symbol",
       "exchange",
       "timeframe",
@@ -307,6 +318,7 @@ export class TerminalDatabase {
       signal.mode,
       signal.type,
       signal.detectorType,
+      signal.strategy,
       signal.symbol,
       signal.exchange,
       signal.timeframe,
@@ -435,6 +447,13 @@ export class TerminalDatabase {
        WHERE mode NOT IN ('scalp', 'swing')`
     );
     this.database.exec(
+      `UPDATE signals SET strategy = CASE
+         WHEN detector_type = 'liquidation_cascade' THEN 'liquidation_reversal'
+         ELSE 'bollinger_breakout'
+       END
+       WHERE strategy NOT IN ('smc_sniper', 'bollinger_breakout', 'liquidation_reversal')`
+    );
+    this.database.exec(
       `UPDATE signals SET status = CASE
          WHEN status = 'closed_tp' THEN 'tp1_hit'
          WHEN status = 'closed_sl' THEN 'sl_hit'
@@ -458,6 +477,9 @@ export class TerminalDatabase {
       direction: row.direction,
       type: row.type === "dump" ? "dump" : "pump",
       detectorType: row.detector_type === "liquidation_cascade" ? "liquidation_cascade" : "volume_price",
+      strategy: row.strategy === "smc_sniper" || row.strategy === "liquidation_reversal"
+        ? row.strategy
+        : "bollinger_breakout",
       priority: row.priority ?? "normal",
       confidence: row.confidence,
       entryPrice: row.entry_price,

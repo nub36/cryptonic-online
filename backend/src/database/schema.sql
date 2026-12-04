@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS signals (
   direction TEXT NOT NULL,
   type TEXT NOT NULL CHECK (type IN ('pump', 'dump')),
   detector_type TEXT NOT NULL DEFAULT 'volume_price' CHECK (detector_type IN ('volume_price', 'liquidation_cascade')),
+  strategy TEXT NOT NULL DEFAULT 'bollinger_breakout' CHECK (strategy IN ('smc_sniper', 'bollinger_breakout', 'liquidation_reversal')),
   priority TEXT NOT NULL DEFAULT 'normal',
   confidence REAL NOT NULL,
   entry_price REAL NOT NULL,
@@ -36,6 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_signals_created_at ON signals(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_signals_symbol ON signals(symbol, timeframe);
 CREATE INDEX IF NOT EXISTS idx_signals_status ON signals(status);
 CREATE INDEX IF NOT EXISTS idx_signals_mode ON signals(mode, type);
+CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS liquidations (
   id TEXT PRIMARY KEY,

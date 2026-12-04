@@ -20,7 +20,7 @@ interface TerminalState {
   stats: SignalStats;
   settings: TerminalSettings;
   filters: TerminalFilters;
-  selected: { exchange: MarketSnapshot["exchange"]; symbol: string; timeframe: Timeframe };
+  selected: { exchange: MarketSnapshot["exchange"]; symbol: string; timeframe: Timeframe; signalId?: string };
   unread: number;
   soundEnabled: boolean;
   settingsOpen: boolean;
@@ -53,6 +53,7 @@ const defaultFilters: TerminalFilters = {
   search: "",
   signalType: "all",
   signalMode: "all",
+  signalStrategy: "all",
   signalDirection: "all",
   signalStatus: "all"
 };

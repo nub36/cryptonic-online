@@ -2,7 +2,7 @@ import { ArrowDownRight, ArrowUpRight, Clock3, Droplets, Gauge, Target } from "l
 import { Badge } from "../components-ui/badge";
 import { formatDateTime, formatPercent, formatPrice } from "../lib/format";
 import { cn } from "../lib/utils";
-import type { SignalStatus, TradingSignal } from "../types";
+import type { SignalStatus, SignalStrategy, TradingSignal } from "../types";
 
 const statusPresentation: Record<SignalStatus, { label: string; className: string }> = {
   active: {
@@ -35,6 +35,21 @@ const statusPresentation: Record<SignalStatus, { label: string; className: strin
   }
 };
 
+const strategyPresentation: Record<SignalStrategy, { label: string; className: string }> = {
+  smc_sniper: {
+    label: "🎯 SMC Sniper",
+    className: "border-emerald-300/25 bg-emerald-300/10 text-emerald-200"
+  },
+  bollinger_breakout: {
+    label: "⚡ Bollinger Breakout",
+    className: "border-cyan-300/25 bg-cyan-300/10 text-cyan-200"
+  },
+  liquidation_reversal: {
+    label: "🌊 Liq Reversal",
+    className: "border-fuchsia-300/25 bg-fuchsia-300/10 text-fuchsia-200"
+  }
+};
+
 export function SignalCard({
   signal,
   selected,
@@ -49,6 +64,7 @@ export function SignalCard({
   const rewardDistance = Math.abs(signal.tp2 - signal.entryPrice);
   const averageRR = riskDistance > 0 ? rewardDistance / riskDistance : 0;
   const status = statusPresentation[signal.status];
+  const strategy = strategyPresentation[signal.strategy];
 
   return (
     <button
@@ -84,6 +100,10 @@ export function SignalCard({
           <Badge tone={isDump ? "red" : "green"}>{isDump ? "Dump" : "Pump"}</Badge>
           <span className="font-mono text-[9px] text-slate-500">{signal.confidence}% confidence</span>
         </div>
+      </div>
+
+      <div className="mt-2">
+        <Badge tone="neutral" className={strategy.className}>{strategy.label}</Badge>
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-terminal-950/45 p-2 font-mono text-[9px] sm:grid-cols-4">

@@ -168,21 +168,43 @@ export class MarketDataService {
     cascadeCount: number,
     cascadeNotionalUsdt: number
   ): void {
+    void this.evaluateLiquidationReversal(event, cascadeCount, cascadeNotionalUsdt);
+  }
+
+  private async evaluateLiquidationReversal(
+    event: LiquidationEvent,
+    cascadeCount: number,
+    cascadeNotionalUsdt: number
+  ): Promise<void> {
     const exchange = ["binance", "kucoin", "gateio", "bingx"].includes(event.exchange)
       ? (event.exchange as ExchangeName)
       : "binance";
-    const signal = this.signalEngine.createLiquidationCascadeSignal(
-      exchange,
-      event.symbol,
-      "5m",
-      event.price,
-      event.side,
-      cascadeCount,
-      cascadeNotionalUsdt
-    );
+    let signalId: string | undefined;
+    try {
+      const candles = await this.exchangeManager.getCandles(exchange, event.symbol, "5m", 120);
+      const liquidationVolume60s = this.getLiquidationVolumes(event.symbol);
+      if (event.side === "long") {
+        liquidationVolume60s.long = Math.max(liquidationVolume60s.long, cascadeNotionalUsdt);
+      } else {
+        liquidationVolume60s.short = Math.max(liquidationVolume60s.short, cascadeNotionalUsdt);
+      }
+      signalId = this.signalEngine.createLiquidationReversalSignal(
+        exchange,
+        event.symbol,
+        "5m",
+        candles,
+        {
+          btcTrend: "neutral",
+          btcChangePercent: 0,
+          liquidationVolume60s
+        }
+      )?.id;
+    } catch (error) {
+      this.logger.warn(`Liquidation reversal analysis failed for ${event.symbol}`, String(error));
+    }
     this.broadcast({
       type: "liquidation:cascade",
-      payload: { event, cascadeCount, cascadeNotionalUsdt, signalId: signal?.id }
+      payload: { event, cascadeCount, cascadeNotionalUsdt, signalId }
     });
   }
 

@@ -18,6 +18,7 @@ function signal(overrides: Partial<TradingSignal> = {}): TradingSignal {
     direction: "pump",
     type: "pump",
     detectorType: "volume_price",
+    strategy: "bollinger_breakout",
     priority: "normal",
     confidence: 90,
     entryPrice: 100,
@@ -53,7 +54,8 @@ describe("terminal database", () => {
       mode: "swing",
       timeframe: "15m",
       type: "dump",
-      direction: "dump"
+      direction: "dump",
+      strategy: "smc_sniper"
     });
     const third = signal({
       id: crypto.randomUUID(),
@@ -89,6 +91,8 @@ describe("terminal database", () => {
     expect(stats.averageMfePercent).toBeGreaterThan(0);
     expect(database.listSignals({ type: "dump" })).toHaveLength(2);
     expect(database.listSignals({ mode: "swing" })).toHaveLength(1);
+    expect(database.listSignals({ strategy: "smc_sniper" })).toHaveLength(1);
+    expect(database.listSignals({ strategy: "liquidation_reversal" })).toHaveLength(0);
 
     const updated = database.getSignal(second.id);
     expect(updated?.status).toBe("tp2_hit");
@@ -141,7 +145,10 @@ describe("terminal database", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "cryptonic-database-"));
     const databasePath = path.join(directory, "signals.db");
     try {
-      const original = signal({ detectorType: "liquidation_cascade" });
+      const original = signal({
+        detectorType: "liquidation_cascade",
+        strategy: "liquidation_reversal"
+      });
       let database = new TerminalDatabase(databasePath);
       database.insertSignal(original);
       database.close();
@@ -149,6 +156,7 @@ describe("terminal database", () => {
       database = new TerminalDatabase(databasePath);
       const persisted = database.getSignal(original.id);
       expect(persisted?.detectorType).toBe("liquidation_cascade");
+      expect(persisted?.strategy).toBe("liquidation_reversal");
       database.close();
     } finally {
       rmSync(directory, { recursive: true, force: true });

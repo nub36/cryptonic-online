@@ -12,22 +12,25 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { apiDownload, apiGet } from "../lib/api";
 import { useTerminalStore } from "../stores/terminal-store";
-import type { SignalStats, SignalType, TradingMode } from "../types";
+import type { SignalStats, SignalStrategy, SignalType, TradingMode } from "../types";
 import { Button } from "./button";
 import { SegmentedControl } from "./segmented-control";
 
 type SignalFilter = SignalType | "all";
 type ModeFilter = TradingMode | "all";
+type StrategyFilter = SignalStrategy | "all";
 
 function buildFilterQuery(
   type: SignalFilter,
   mode: ModeFilter,
+  strategy: StrategyFilter,
   from: string,
   to: string
 ): string {
   const params = new URLSearchParams();
   if (type !== "all") params.set("type", type);
   if (mode !== "all") params.set("mode", mode);
+  if (strategy !== "all") params.set("strategy", strategy);
   if (from) params.set("from", `${from}T00:00:00.000Z`);
   if (to) params.set("to", `${to}T23:59:59.999Z`);
   return params.toString();
@@ -39,11 +42,12 @@ export function StatsPanel() {
   const setStats = useTerminalStore((state) => state.setStats);
   const [type, setType] = useState<SignalFilter>("all");
   const [mode, setMode] = useState<ModeFilter>("all");
+  const [strategy, setStrategy] = useState<StrategyFilter>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
-  const filterQuery = useMemo(() => buildFilterQuery(type, mode, from, to), [type, mode, from, to]);
+  const filterQuery = useMemo(() => buildFilterQuery(type, mode, strategy, from, to), [type, mode, strategy, from, to]);
 
   useEffect(() => {
     const query = filterQuery ? `?${filterQuery}` : "";
@@ -150,6 +154,17 @@ export function StatsPanel() {
             { value: "swing", label: "Свинг" }
           ]}
           onChange={setMode}
+        />
+        <SegmentedControl<StrategyFilter>
+          className="grid grid-cols-2 gap-1 sm:grid-cols-4"
+          value={strategy}
+          options={[
+            { value: "all", label: "Все стратегии" },
+            { value: "smc_sniper", label: "🎯 SMC" },
+            { value: "bollinger_breakout", label: "⚡ Bollinger" },
+            { value: "liquidation_reversal", label: "🌊 Liq" }
+          ]}
+          onChange={setStrategy}
         />
         <div className="grid grid-cols-2 gap-2">
           <label className="block">

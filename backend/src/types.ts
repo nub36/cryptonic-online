@@ -4,6 +4,7 @@ export type TradingMode = "scalp" | "swing";
 export type SignalDirection = "pump" | "dump" | "liquidation_rebound";
 export type SignalType = "pump" | "dump";
 export type DetectorType = "volume_price" | "liquidation_cascade";
+export type SignalStrategy = "smc_sniper" | "bollinger_breakout" | "liquidation_reversal";
 export type SignalStatus =
   | "active"
   | "tp1_hit"
@@ -47,6 +48,7 @@ export interface TradingSignal {
   direction: SignalDirection;
   type: SignalType;
   detectorType: DetectorType;
+  strategy: SignalStrategy;
   priority: SignalPriority;
   confidence: number;
   entryPrice: number;
@@ -122,6 +124,7 @@ export interface SignalExportFilters {
   to?: number;
   type?: SignalType;
   mode?: TradingMode;
+  strategy?: SignalStrategy;
 }
 
 export interface MarketFilters {

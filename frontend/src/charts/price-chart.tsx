@@ -16,7 +16,7 @@ import { SegmentedControl } from "../components-ui/segmented-control";
 import { apiGet } from "../lib/api";
 import { formatPrice } from "../lib/format";
 import { useTerminalStore } from "../stores/terminal-store";
-import type { Candle, Timeframe } from "../types";
+import type { Candle, SignalStrategy, Timeframe } from "../types";
 import {
   calculateBollingerBands,
   calculateEmaSeries,
@@ -79,6 +79,18 @@ const defaultIndicatorFlags: IndicatorFlags = {
   fibonacci: false
 };
 
+const strategyIndicatorFlags: Record<SignalStrategy, Partial<IndicatorFlags>> = {
+  smc_sniper: { orderBlocks: true, fvg: true, fibonacci: true },
+  bollinger_breakout: { ema: true, bollinger: true },
+  liquidation_reversal: { rsi: true, ema: true, bollinger: true }
+};
+
+const strategyMarkerLabels: Record<SignalStrategy, string> = {
+  smc_sniper: "SMC",
+  bollinger_breakout: "BREAKOUT",
+  liquidation_reversal: "REVERSAL"
+};
+
 const formatRatio = (ratio: number): string => {
   if (ratio === 0) return "0.0";
   if (ratio === 1) return "1.0";
@@ -114,6 +126,9 @@ export function PriceChart() {
 
   const activeSignal = useMemo(
     () =>
+      (selected.signalId
+        ? signals.find((signal) => signal.id === selected.signalId)
+        : undefined) ??
       signals.find(
         (signal) =>
           signal.symbol === selected.symbol &&
@@ -129,6 +144,12 @@ export function PriceChart() {
       ),
     [signals, selected]
   );
+
+  useEffect(() => {
+    if (!activeSignal) return;
+    const relevantFlags = strategyIndicatorFlags[activeSignal.strategy];
+    setIndicatorFlags((current) => ({ ...current, ...relevantFlags }));
+  }, [activeSignal?.id, activeSignal?.strategy]);
 
   const marketZones = useMemo(() => {
     const zones: MarketZone[] = [];
@@ -278,7 +299,7 @@ export function PriceChart() {
         position: signal.type === "dump" ? ("aboveBar" as const) : ("belowBar" as const),
         color: signal.type === "dump" ? "#f05252" : "#24c78b",
         shape: signal.type === "dump" ? ("arrowDown" as const) : ("arrowUp" as const),
-        text: signal.type === "dump" ? "DUMP" : signal.detectorType === "liquidation_cascade" ? "REBOUND" : "PUMP"
+        text: strategyMarkerLabels[signal.strategy]
       }))
       .sort((left, right) => Number(left.time) - Number(right.time));
     candleSeriesRef.current.setMarkers(markers);
@@ -408,7 +429,9 @@ export function PriceChart() {
       { value: activeSignal.entryPrice, color: "#3b82f6", title: "ENTRY" },
       { value: activeSignal.tp1, color: "#24c78b", title: "TP 1" },
       { value: activeSignal.tp2, color: "#24c78b", title: "TP 2" },
-      { value: activeSignal.tp3, color: "#24c78b", title: "TP 3" },
+      ...(Math.abs(activeSignal.tp3 - activeSignal.tp2) > Number.EPSILON
+        ? [{ value: activeSignal.tp3, color: "#24c78b", title: "TP 3" }]
+        : []),
       { value: activeSignal.stopLoss, color: "#f05252", title: "STOP" }
     ];
     signalPriceLinesRef.current = definitions.map((definition) =>

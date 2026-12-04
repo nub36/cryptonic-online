@@ -36,6 +36,7 @@ function signal(overrides: Partial<TradingSignal> = {}): TradingSignal {
     direction: "pump",
     type: "pump",
     detectorType: "volume_price",
+    strategy: "bollinger_breakout",
     priority: "high",
     confidence: 91,
     entryPrice: 100,
@@ -79,6 +80,7 @@ describe("signal API", () => {
         timeframe: "15m",
         direction: "dump",
         type: "dump",
+        strategy: "smc_sniper",
         createdAt: Date.parse("2026-02-02T12:00:00.000Z")
       })
     );
@@ -97,12 +99,12 @@ describe("signal API", () => {
 
     const exportResponse = await app.inject({
       method: "GET",
-      url: "/api/signals/export?format=csv&type=pump&mode=scalp"
+      url: "/api/signals/export?format=csv&type=pump&mode=scalp&strategy=bollinger_breakout"
     });
     expect(exportResponse.statusCode).toBe(200);
     expect(exportResponse.headers["content-type"]).toContain("text/csv");
     expect(exportResponse.headers["content-disposition"]).toMatch(/attachment; filename="cryptonic-signals-/);
-    expect(exportResponse.body).toContain("mode,type,detector_type");
+    expect(exportResponse.body).toContain("mode,type,detector_type,strategy");
     expect(exportResponse.body).toContain("BTC/USDT");
     expect(exportResponse.body).not.toContain("ETH/USDT");
 
@@ -112,12 +114,17 @@ describe("signal API", () => {
     });
     expect(detailResponse.statusCode).toBe(200);
     expect(detailResponse.json()).toMatchObject({
-      data: { id: "signal-scalp", type: "pump", mode: "scalp" }
+      data: {
+        id: "signal-scalp",
+        type: "pump",
+        mode: "scalp",
+        strategy: "bollinger_breakout"
+      }
     });
 
     const statsResponse = await app.inject({
       method: "GET",
-      url: "/api/stats?mode=swing&type=dump"
+      url: "/api/stats?mode=swing&type=dump&strategy=smc_sniper"
     });
     expect(statsResponse.statusCode).toBe(200);
     expect(statsResponse.json()).toMatchObject({

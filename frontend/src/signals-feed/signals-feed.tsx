@@ -5,6 +5,7 @@ import { useTerminalStore } from "../stores/terminal-store";
 import type {
   SignalDirection,
   SignalStatus,
+  SignalStrategy,
   SignalType,
   Timeframe,
   TradingMode,
@@ -26,6 +27,7 @@ export function SignalsFeed({
   const filtered = signals.filter((signal) => {
     if (filters.signalType !== "all" && signal.type !== filters.signalType) return false;
     if (filters.signalMode !== "all" && signal.mode !== filters.signalMode) return false;
+    if (filters.signalStrategy !== "all" && signal.strategy !== filters.signalStrategy) return false;
     if (filters.signalDirection !== "all" && signal.direction !== filters.signalDirection) return false;
     if (filters.signalStatus !== "all" && signal.status !== filters.signalStatus) return false;
     if (filters.signalTimeframe !== "all" && signal.timeframe !== filters.signalTimeframe) return false;
@@ -64,6 +66,17 @@ export function SignalsFeed({
             { value: "swing", label: "Свинг" }
           ]}
           onChange={(value) => setFilters({ signalMode: value })}
+        />
+        <SegmentedControl<SignalStrategy | "all">
+          className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-4"
+          value={filters.signalStrategy}
+          options={[
+            { value: "all", label: "Все стратегии" },
+            { value: "smc_sniper", label: "🎯 SMC" },
+            { value: "bollinger_breakout", label: "⚡ Bollinger" },
+            { value: "liquidation_reversal", label: "🌊 Liq" }
+          ]}
+          onChange={(value) => setFilters({ signalStrategy: value })}
         />
 
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -140,7 +153,8 @@ export function SignalsFeed({
                 selectMarket({
                   exchange: signal.exchange,
                   symbol: signal.symbol,
-                  timeframe: signal.timeframe
+                  timeframe: signal.timeframe,
+                  signalId: signal.id
                 });
                 onSignalSelect?.(signal);
               }}

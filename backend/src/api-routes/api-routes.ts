@@ -15,6 +15,7 @@ const exchanges = ["binance", "kucoin", "gateio", "bingx"] as const;
 const timeframes = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const tradingModes = ["scalp", "swing"] as const;
 const signalTypes = ["pump", "dump"] as const;
+const signalStrategies = ["smc_sniper", "bollinger_breakout", "liquidation_reversal"] as const;
 const signalDirections = ["pump", "dump", "liquidation_rebound"] as const;
 const signalStatuses = [
   "active",
@@ -51,6 +52,7 @@ const signalQuerySchema = z.object({
   timeframe: z.enum(timeframes).optional(),
   mode: z.enum(tradingModes).optional(),
   type: z.enum(signalTypes).optional(),
+  strategy: z.enum(signalStrategies).optional(),
   signalType: z.enum(signalTypes).optional(),
   from: z.string().min(1).optional(),
   to: z.string().min(1).optional()
@@ -84,7 +86,8 @@ function parseSignalFilters(query: unknown): SignalExportFilters {
     from,
     to,
     type: parsed.type ?? parsed.signalType,
-    mode: parsed.mode
+    mode: parsed.mode,
+    strategy: parsed.strategy
   };
 }
 
@@ -150,6 +153,7 @@ export function registerApiRoutes(
         timeframe: parsed.timeframe,
         mode: parsed.mode as TradingMode | undefined,
         type: parsed.type ?? parsed.signalType,
+        strategy: parsed.strategy,
         from: filters.from,
         to: filters.to
       })
