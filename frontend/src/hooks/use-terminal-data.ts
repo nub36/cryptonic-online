@@ -1,0 +1,116 @@
+import { useEffect } from "react";
+import { apiGet } from "../lib/api";
+import { playNotificationSound } from "../lib/notification-sound";
+import { useTerminalStore } from "../stores/terminal-store";
+import type {
+  LiquidationEvent,
+  MarketSnapshot,
+  SignalStats,
+  TerminalSettings,
+  TradingSignal
+} from "../types";
+
+type ServerEvent = {
+  type: string;
+  payload: unknown;
+};
+
+export function useTerminalData(): void {
+  useEffect(() => {
+    const store = useTerminalStore.getState();
+    void Promise.all([
+      apiGet<MarketSnapshot[]>("/api/markets?limit=100"),
+      apiGet<TradingSignal[]>("/api/signals?limit=100"),
+      apiGet<LiquidationEvent[]>("/api/liquidations?limit=100"),
+      apiGet<SignalStats>("/api/stats"),
+      apiGet<TerminalSettings>("/api/settings")
+    ])
+      .then(([markets, signals, liquidations, stats, settings]) => {
+        store.setMarkets(markets);
+        if (store.markets.length === 0 && markets.length > 0) {
+          store.selectMarket({
+            exchange: markets[0].exchange,
+            symbol: markets[0].symbol,
+            timeframe: store.filters.timeframe
+          });
+        }
+        store.setSignals(signals);
+        store.setLiquidations(liquidations);
+        store.setStats(stats);
+        store.setSettings(settings);
+      })
+      .catch((error: Error) => {
+        store.pushToast({
+          title: "API недоступно",
+          message: error.message,
+          tone: "danger"
+        });
+      });
+
+    let socket: WebSocket | undefined;
+    let reconnectTimer: number | undefined;
+    let attempt = 0;
+    let closed = false;
+
+    const connect = () => {
+      const configured = import.meta.env.VITE_WS_URL as string | undefined;
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(configured ?? `${protocol}//${window.location.host}/ws`);
+
+      socket.onopen = () => {
+        attempt = 0;
+        useTerminalStore.getState().setConnected(true);
+        socket?.send(
+          JSON.stringify({
+            type: "subscribe",
+            channels: ["signal", "liquidation", "market"]
+          })
+        );
+      };
+      socket.onclose = () => {
+        useTerminalStore.getState().setConnected(false);
+        if (closed) return;
+        const delay = Math.min(15_000, 750 * 2 ** attempt);
+        attempt += 1;
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+      socket.onerror = () => socket?.close();
+      socket.onmessage = (message) => {
+        const event = JSON.parse(message.data) as ServerEvent;
+        const current = useTerminalStore.getState();
+        if (event.type === "signal:new") {
+          const signal = event.payload as TradingSignal;
+          current.addSignal(signal);
+          if (current.soundEnabled) playNotificationSound(signal.direction === "dump" ? "danger" : "success");
+          current.pushToast({
+            title: signal.direction === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
+            message: `${signal.symbol} · Entry ${signal.entryPrice}`,
+            tone: signal.direction === "dump" ? "danger" : "success"
+          });
+        } else if (event.type === "signal:update") {
+          current.updateSignal(event.payload as TradingSignal);
+        } else if (event.type === "liquidation:new") {
+          current.addLiquidation(event.payload as LiquidationEvent);
+        } else if (event.type === "market:snapshot") {
+          const incoming = event.payload as MarketSnapshot[];
+          const shouldAutoSelect = current.markets.length === 0 && incoming.length > 0;
+          current.setMarkets(incoming);
+          if (shouldAutoSelect) {
+            current.selectMarket({
+              exchange: incoming[0].exchange,
+              symbol: incoming[0].symbol,
+              timeframe: current.filters.timeframe
+            });
+          }
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, []);
+}
