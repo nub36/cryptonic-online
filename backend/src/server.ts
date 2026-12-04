@@ -27,6 +27,7 @@ await app.register(cors, {
 
 const database = new TerminalDatabase(config.databasePath);
 const defaultSettings: TerminalSettings = {
+  mode: "scalp",
   enabledExchanges: config.enabledExchanges as TerminalSettings["enabledExchanges"],
   analysisTimeframes: config.analysisTimeframes as TerminalSettings["analysisTimeframes"],
   maxTrackedSymbols: config.MAX_TRACKED_SYMBOLS,

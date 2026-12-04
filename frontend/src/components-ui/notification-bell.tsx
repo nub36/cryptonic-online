@@ -43,7 +43,7 @@ export function NotificationBell() {
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-semibold text-slate-200">{signal.symbol}</span>
                   <span className="text-[8px] uppercase tracking-[0.12em] text-slate-600">
-                    {signal.direction}
+                    {signal.type}
                   </span>
                 </div>
                 <div className="mt-1 text-[9px] text-slate-500">

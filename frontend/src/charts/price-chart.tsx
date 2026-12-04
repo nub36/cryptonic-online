@@ -173,10 +173,10 @@ export function PriceChart() {
       .slice(0, 20)
       .map((signal) => ({
         time: Math.floor(signal.createdAt / 1000) as UTCTimestamp,
-        position: signal.direction === "dump" ? ("aboveBar" as const) : ("belowBar" as const),
-        color: signal.direction === "dump" ? "#f05252" : "#24c78b",
-        shape: signal.direction === "dump" ? ("arrowDown" as const) : ("arrowUp" as const),
-        text: signal.direction === "dump" ? "DUMP" : "PUMP"
+        position: signal.type === "dump" ? ("aboveBar" as const) : ("belowBar" as const),
+        color: signal.type === "dump" ? "#f05252" : "#24c78b",
+        shape: signal.type === "dump" ? ("arrowDown" as const) : ("arrowUp" as const),
+        text: signal.type === "dump" ? "DUMP" : signal.detectorType === "liquidation_cascade" ? "REBOUND" : "PUMP"
       }))
       .sort((left, right) => Number(left.time) - Number(right.time));
     candleSeriesRef.current.setMarkers(markers);

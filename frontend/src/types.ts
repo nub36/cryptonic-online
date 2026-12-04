@@ -1,7 +1,19 @@
 export type ExchangeName = "binance" | "kucoin" | "gateio" | "bingx";
 export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+export type TradingMode = "scalp" | "swing";
 export type SignalDirection = "pump" | "dump" | "liquidation_rebound";
-export type SignalStatus = "active" | "closed_tp" | "closed_sl";
+export type SignalType = "pump" | "dump";
+export type DetectorType = "volume_price" | "liquidation_cascade";
+export type BtcTrend = "bullish" | "bearish" | "neutral";
+export type SignalPriority = "normal" | "high" | "critical";
+export type SignalStatus =
+  | "active"
+  | "tp1_hit"
+  | "tp2_hit"
+  | "sl_hit"
+  | "expired"
+  | "closed_tp"
+  | "closed_sl";
 
 export interface MarketSnapshot {
   exchange: ExchangeName;
@@ -31,8 +43,11 @@ export interface TradingSignal {
   exchange: ExchangeName;
   symbol: string;
   timeframe: Timeframe;
+  mode: TradingMode;
   direction: SignalDirection;
-  type: "volume_price" | "liquidation_cascade";
+  type: SignalType;
+  detectorType: DetectorType;
+  priority: SignalPriority;
   confidence: number;
   entryPrice: number;
   stopLoss: number;
@@ -40,7 +55,15 @@ export interface TradingSignal {
   tp2: number;
   tp3: number;
   atr: number;
+  rvol: number;
   volumeRatio: number;
+  candleBodyRatio: number;
+  btcTrend: BtcTrend;
+  liquidationVolume60s: number;
+  maePercent: number;
+  mfePercent: number;
+  durationMinutes: number;
+  expiresAt: number;
   priceChangePercent: number;
   status: SignalStatus;
   tpHit: 0 | 1 | 2 | 3;
@@ -66,9 +89,12 @@ export interface SignalStats {
   winRate: number;
   pnlPercent: number;
   averageRR: number;
+  averageMaePercent: number;
+  averageMfePercent: number;
 }
 
 export interface TerminalSettings {
+  mode: TradingMode;
   enabledExchanges: ExchangeName[];
   analysisTimeframes: Timeframe[];
   maxTrackedSymbols: number;
@@ -90,6 +116,8 @@ export interface TerminalFilters {
   signalTimeframe: Timeframe | "all";
   minSignalVolumeRatio: number;
   search: string;
+  signalType: SignalType | "all";
+  signalMode: TradingMode | "all";
   signalDirection: SignalDirection | "all";
   signalStatus: SignalStatus | "all";
 }

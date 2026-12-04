@@ -51,11 +51,14 @@ const defaultFilters: TerminalFilters = {
   signalTimeframe: "all",
   minSignalVolumeRatio: 0,
   search: "",
+  signalType: "all",
+  signalMode: "all",
   signalDirection: "all",
   signalStatus: "all"
 };
 
 const defaultSettings: TerminalSettings = {
+  mode: "scalp",
   enabledExchanges: ["binance", "kucoin", "gateio", "bingx"],
   analysisTimeframes: ["5m"],
   maxTrackedSymbols: 100,
@@ -63,7 +66,7 @@ const defaultSettings: TerminalSettings = {
   volumeSpikePercent: 180,
   priceImpulsePercent: 1.8,
   impulseCandles: 3,
-  signalCooldownMinutes: 15,
+  signalCooldownMinutes: 45,
   minLiquidationUsdt: 50_000,
   liquidationCascadeCount: 5,
   liquidationCascadeWindowSeconds: 60
@@ -74,7 +77,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   markets: [],
   signals: [],
   liquidations: [],
-  stats: { total: 0, active: 0, wins: 0, losses: 0, winRate: 0, pnlPercent: 0, averageRR: 0 },
+  stats: {
+    total: 0,
+    active: 0,
+    wins: 0,
+    losses: 0,
+    winRate: 0,
+    pnlPercent: 0,
+    averageRR: 0,
+    averageMaePercent: 0,
+    averageMfePercent: 0
+  },
   settings: defaultSettings,
   filters: defaultFilters,
   selected: { exchange: "binance", symbol: "BTC/USDT", timeframe: "5m" },

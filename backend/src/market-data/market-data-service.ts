@@ -8,9 +8,11 @@ import type {
   LiquidationEvent,
   MarketFilters,
   MarketSnapshot,
+  SignalContext,
   Timeframe,
   TradingSignal
 } from "../types.js";
+import { calculateEma } from "../signal-engine/indicators.js";
 import { createLogger, sleep } from "../utils.js";
 
 export type BroadcastEvent = {
@@ -23,11 +25,18 @@ export type BroadcastEvent = {
   payload: unknown;
 };
 
+type LiquidationMemoryRecord = {
+  createdAt: number;
+  side: "long" | "short";
+  notionalUsdt: number;
+};
+
 export class MarketDataService {
   private snapshots: MarketSnapshot[] = [];
   private timer?: NodeJS.Timeout;
   private refreshing = false;
   private allowedSymbolHook?: (symbols: string[]) => void;
+  private readonly recentLiquidations = new Map<string, LiquidationMemoryRecord[]>();
   private readonly logger = createLogger("market-data");
 
   constructor(
@@ -81,28 +90,76 @@ export class MarketDataService {
   }
 
   updateSignalStatuses(price: number, symbol: string): void {
+    const now = Date.now();
     for (const signal of this.database.getActiveSignals()) {
       if (signal.symbol !== symbol) continue;
       const isLong = signal.direction !== "dump";
+      const favorableMove = isLong ? price - signal.entryPrice : signal.entryPrice - price;
+      const adverseMove = isLong ? signal.entryPrice - price : price - signal.entryPrice;
+      const mfePercent = Math.max(signal.mfePercent, (favorableMove / signal.entryPrice) * 100);
+      const maePercent = Math.max(signal.maePercent, (adverseMove / signal.entryPrice) * 100);
+      const durationMinutes = (now - signal.createdAt) / 60_000;
       const hitStop = isLong ? price <= signal.stopLoss : price >= signal.stopLoss;
       const hitTp3 = isLong ? price >= signal.tp3 : price <= signal.tp3;
       const hitTp2 = isLong ? price >= signal.tp2 : price <= signal.tp2;
       const hitTp1 = isLong ? price >= signal.tp1 : price <= signal.tp1;
-      if (hitStop) {
-        this.database.updateSignalStatus(signal.id, "closed_sl");
-        this.broadcast({ type: "signal:update", payload: { ...signal, status: "closed_sl" } });
-      } else if (hitTp1) {
-        const tpHit = hitTp3 ? 3 : hitTp2 ? 2 : 1;
-        this.database.updateSignalStatus(signal.id, "closed_tp", tpHit);
+
+      let status = signal.status;
+      let tpHit = signal.tpHit;
+      if (signal.status === "active" && signal.expiresAt > 0 && now > signal.expiresAt) {
+        status = "expired";
+      } else if (signal.status === "active" && hitStop) {
+        status = "sl_hit";
+      } else if (hitTp2) {
+        status = "tp2_hit";
+        tpHit = hitTp3 ? 3 : 2;
+      } else if (signal.status === "active" && hitTp1) {
+        status = "tp1_hit";
+        tpHit = 1;
+      }
+
+      const changed =
+        status !== signal.status ||
+        tpHit !== signal.tpHit ||
+        maePercent !== signal.maePercent ||
+        mfePercent !== signal.mfePercent ||
+        durationMinutes !== signal.durationMinutes;
+      if (!changed) continue;
+
+      this.database.updateSignalLifecycle(signal.id, {
+        status,
+        tpHit,
+        maePercent,
+        mfePercent,
+        durationMinutes
+      });
+      if (status !== signal.status) {
         this.broadcast({
           type: "signal:update",
-          payload: { ...signal, status: "closed_tp", tpHit }
+          payload: {
+            ...signal,
+            status,
+            tpHit,
+            maePercent,
+            mfePercent,
+            durationMinutes
+          }
         });
       }
     }
   }
 
   handleLiquidation(event: LiquidationEvent): void {
+    const records = this.recentLiquidations.get(event.symbol) ?? [];
+    records.push({
+      createdAt: event.createdAt,
+      side: event.side,
+      notionalUsdt: event.notionalUsdt
+    });
+    this.recentLiquidations.set(
+      event.symbol,
+      records.filter((record) => record.createdAt >= Date.now() - 120_000)
+    );
     this.broadcast({ type: "liquidation:new", payload: event });
   }
 
@@ -153,6 +210,7 @@ export class MarketDataService {
   private async analyzeMarkets(snapshots: MarketSnapshot[], timeframes: Timeframe[]): Promise<void> {
     const preferred = this.getPreferredSymbols(snapshots, this.settings.get().maxTrackedSymbols);
     for (const timeframe of timeframes) {
+      const context = await this.getBtcContext(snapshots, timeframe);
       for (let index = 0; index < preferred.length; index += 5) {
         const batch = preferred.slice(index, index + 5);
         await Promise.all(
@@ -170,7 +228,11 @@ export class MarketDataService {
                   snapshot.exchange,
                   snapshot.symbol,
                   timeframe,
-                  candles
+                  candles,
+                  {
+                    ...context,
+                    liquidationVolume60s: this.getLiquidationVolumes(snapshot.symbol)
+                  }
                 );
               }
             } catch (error) {
@@ -181,6 +243,47 @@ export class MarketDataService {
         await sleep(25);
       }
     }
+  }
+
+  private async getBtcContext(snapshots: MarketSnapshot[], timeframe: Timeframe): Promise<SignalContext> {
+    const empty: SignalContext = {
+      btcTrend: "neutral",
+      btcChangePercent: 0,
+      liquidationVolume60s: { long: 0, short: 0 }
+    };
+    if (timeframe !== "15m" && timeframe !== "1h") return empty;
+    const btc = snapshots.find((snapshot) => snapshot.base === "BTC");
+    if (!btc) return empty;
+    try {
+      const candles = await this.exchangeManager.getCandles(btc.exchange, btc.symbol, "15m", 60);
+      if (candles.length < 21) return empty;
+      const ema20 = calculateEma(candles.map((candle) => candle.close), 20);
+      const last = candles.at(-1)!;
+      const previous = candles.at(-2)!;
+      return {
+        btcTrend: last.close >= ema20 ? "bullish" : "bearish",
+        btcChangePercent: previous.close > 0 ? ((last.close - previous.close) / previous.close) * 100 : 0,
+        liquidationVolume60s: { long: 0, short: 0 }
+      };
+    } catch (error) {
+      this.logger.warn("BTC context failed", String(error));
+      return empty;
+    }
+  }
+
+  private getLiquidationVolumes(symbol: string): { long: number; short: number } {
+    const cutoff = Date.now() - 60_000;
+    const records = (this.recentLiquidations.get(symbol) ?? []).filter(
+      (record) => record.createdAt >= cutoff
+    );
+    return {
+      long: records
+        .filter((record) => record.side === "long")
+        .reduce((sum, record) => sum + record.notionalUsdt, 0),
+      short: records
+        .filter((record) => record.side === "short")
+        .reduce((sum, record) => sum + record.notionalUsdt, 0)
+    };
   }
 
   private getPreferredSymbols(snapshots: MarketSnapshot[], limit: number): MarketSnapshot[] {

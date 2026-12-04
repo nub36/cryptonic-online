@@ -1,6 +1,6 @@
 # Cryptonic Online
 
-Production-ready crypto analytics terminal with pump/dump detection, liquidation tracking, TradingView Lightweight Charts, and automatic Entry / TP1 / TP2 / TP3 / SL levels.
+Production-ready crypto analytics terminal with dual-mode Scalp/Swing pump-dump detection, liquidation tracking, TradingView Lightweight Charts, lifecycle telemetry and CSV calibration exports.
 
 Target deployment: `https://cryptonic.online` on VPS `144.31.153.74`.
 
@@ -69,17 +69,18 @@ git clone https://github.com/nub36/cryptonic-online.git /opt/cryptonic-online &&
 
 ## Signal Engine
 
-The volume/price detector runs over configurable candles:
+The dual-mode detector uses a fixed current-candle RVOL baseline and candle-quality filters:
 
-1. Recent 1–5 minute volume is compared with the previous 30-minute baseline.
-2. Price displacement is measured over `IMPULSE_CANDLES`.
-3. ATR(14) defines the risk distance with a minimum safety floor.
-4. Long signals calculate `Entry`, `SL`, `TP1 = 1:2`, `TP2 = 1:3`, `TP3 = 1:5`.
-5. Short/dump signals mirror the levels.
-6. Cooldown prevents duplicate signals for the same symbol and direction.
-7. Active signals close as `closed_tp` or `closed_sl` from incoming candles.
+| Mode | Timeframes | RVOL | Candle body | Stop Loss | TP1 / TP2 |
+|---|---|---:|---:|---|---|
+| Scalp | 1m, 5m | >= 2.5x | >= 60% | max(1.2 ATR, signal-candle risk) | 1.5R / 2.5R |
+| Swing | 15m, 1h | >= 3.5x | >= 70%, no counter shadow | max(1.8 ATR, signal-candle risk) | 2R / 4R |
 
-A liquidation cascade creates an additional `liquidation_cascade` signal. Long liquidation cascades can indicate a capitulation rebound; short cascades map to dump continuation.
+Swing signals on altcoins also require the BTC 15m regime filter: Long needs BTC above EMA-20 and not down more than 0.3%; Short mirrors the rule. A symbol-level cooldown is 45 minutes across exchanges and both directions. Counter-side liquidations over $30k within 60 seconds raise signal priority.
+
+Each signal stores calibration telemetry including `mode`, `type`, `rvol`, candle body ratio, BTC trend, opposing liquidation volume, MAE, MFE and duration. The background lifecycle tracker updates `active`, `tp1_hit`, `tp2_hit`, `sl_hit` and `expired`.
+
+A liquidation cascade creates an additional `liquidation_cascade` detector source. Long liquidation cascades can indicate a capitulation rebound; short cascades map to dump continuation.
 
 ## REST API
 
@@ -88,9 +89,10 @@ A liquidation cascade creates an additional `liquidation_cascade` signal. Long l
 | `GET` | `/api/health` | Service health |
 | `GET` | `/api/markets` | Aggregated top USDT markets |
 | `GET` | `/api/candles` | OHLCV by exchange, symbol, timeframe |
-| `GET` | `/api/signals` | Signal history and filters |
+| `GET` | `/api/signals` | Signal history filtered by type, mode, status and date |
+| `GET` | `/api/signals/export?format=csv` | Calibration CSV with lifecycle telemetry |
 | `GET` | `/api/signals/:id` | One signal |
-| `GET` | `/api/stats` | Win rate, PnL, TP/SL statistics |
+| `GET` | `/api/stats` | Win rate, R:R, MAE/MFE, PnL and TP/SL statistics |
 | `GET` | `/api/liquidations` | Liquidation history |
 | `GET` | `/api/settings` | Runtime detector settings |
 | `PATCH` | `/api/settings` | Update detector settings |
@@ -194,7 +196,7 @@ SQLite data persists in the `cryptonic-data` Docker volume.
 |---|---:|---|
 | `MAX_TRACKED_SYMBOLS` | `100` | Number of top USDT bases |
 | `MIN_24H_VOLUME_USDT` | `10000000` | Minimum daily quote volume |
-| `VOLUME_SPIKE_PERCENT` | `180` | Volume increase above baseline |
+| `SIGNAL_COOLDOWN_MINUTES` | `45` | Minimum signal cooldown per symbol |
 | `PRICE_IMPULSE_PERCENT` | `1.8` | Price displacement threshold |
 | `IMPULSE_CANDLES` | `3` | Displacement lookback |
 | `MIN_LIQUIDATION_USDT` | `50000` | Liquidation filter |

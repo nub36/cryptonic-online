@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   LiquidationEvent,
+  SignalExportFilters,
   SignalStats,
   SignalStatus,
   TradingSignal
@@ -19,8 +20,11 @@ type SignalRow = {
   exchange: TradingSignal["exchange"];
   symbol: string;
   timeframe: TradingSignal["timeframe"];
+  mode: TradingSignal["mode"];
   direction: TradingSignal["direction"];
   type: TradingSignal["type"];
+  detector_type: TradingSignal["detectorType"];
+  priority: TradingSignal["priority"];
   confidence: number;
   entry_price: number;
   stop_loss: number;
@@ -28,11 +32,55 @@ type SignalRow = {
   tp2: number;
   tp3: number;
   atr: number;
+  rvol: number;
   volume_ratio: number;
+  candle_body_ratio: number;
+  btc_trend: TradingSignal["btcTrend"];
+  liquidation_volume_60s: number;
+  mae_percent: number;
+  mfe_percent: number;
+  duration_minutes: number;
+  expires_at: number;
   price_change_percent: number;
   status: SignalStatus;
   tp_hit: 0 | 1 | 2 | 3;
   metadata: string;
+};
+
+type SignalQueryOptions = {
+  limit?: number;
+  offset?: number;
+  exchange?: string;
+  symbol?: string;
+  direction?: string;
+  status?: SignalStatus;
+  timeframe?: string;
+  mode?: TradingSignal["mode"];
+  type?: TradingSignal["type"];
+  from?: number;
+  to?: number;
+};
+
+type LifecyclePatch = {
+  status?: SignalStatus;
+  tpHit?: 0 | 1 | 2 | 3;
+  maePercent?: number;
+  mfePercent?: number;
+  durationMinutes?: number;
+};
+
+const migrationColumns: Record<string, string> = {
+  mode: "TEXT NOT NULL DEFAULT 'scalp'",
+  detector_type: "TEXT NOT NULL DEFAULT 'volume_price'",
+  priority: "TEXT NOT NULL DEFAULT 'normal'",
+  rvol: "REAL NOT NULL DEFAULT 0",
+  candle_body_ratio: "REAL NOT NULL DEFAULT 0",
+  btc_trend: "TEXT NOT NULL DEFAULT 'neutral'",
+  liquidation_volume_60s: "REAL NOT NULL DEFAULT 0",
+  mae_percent: "REAL NOT NULL DEFAULT 0",
+  mfe_percent: "REAL NOT NULL DEFAULT 0",
+  duration_minutes: "REAL NOT NULL DEFAULT 0",
+  expires_at: "INTEGER NOT NULL DEFAULT 0"
 };
 
 export class TerminalDatabase {
@@ -46,51 +94,83 @@ export class TerminalDatabase {
     this.database.pragma("journal_mode = WAL");
     this.database.pragma("foreign_keys = ON");
     const schemaPath = path.join(moduleDirectory, "schema.sql");
-    const schema = readFileSync(schemaPath, "utf8");
-    this.database.exec(schema);
+    this.database.exec(readFileSync(schemaPath, "utf8"));
+    this.migrate();
   }
 
   insertSignal(signal: TradingSignal): void {
     this.database
       .prepare(
         `INSERT INTO signals (
-          id, created_at, updated_at, exchange, symbol, timeframe, direction, type,
-          confidence, entry_price, stop_loss, tp1, tp2, tp3, atr, volume_ratio,
-          price_change_percent, status, tp_hit, metadata
+          id, created_at, updated_at, exchange, symbol, timeframe, mode, direction, type,
+          detector_type, priority, confidence, entry_price, stop_loss, tp1, tp2, tp3, atr,
+          rvol, volume_ratio, candle_body_ratio, btc_trend, liquidation_volume_60s,
+          mae_percent, mfe_percent, duration_minutes, expires_at, price_change_percent,
+          status, tp_hit, metadata
         ) VALUES (
-          @id, @createdAt, @updatedAt, @exchange, @symbol, @timeframe, @direction, @type,
-          @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr, @volumeRatio,
-          @priceChangePercent, @status, @tpHit, @metadata
+          @id, @createdAt, @updatedAt, @exchange, @symbol, @timeframe, @mode, @direction, @type,
+          @detectorType, @priority, @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr,
+          @rvol, @volumeRatio, @candleBodyRatio, @btcTrend, @liquidationVolume60s,
+          @maePercent, @mfePercent, @durationMinutes, @expiresAt, @priceChangePercent,
+          @status, @tpHit, @metadata
         )`
       )
       .run({ ...signal, metadata: JSON.stringify(signal.metadata) });
   }
 
   updateSignalStatus(id: string, status: SignalStatus, tpHit: 0 | 1 | 2 | 3 = 0): void {
-    this.database
-      .prepare("UPDATE signals SET status = ?, tp_hit = ?, updated_at = ? WHERE id = ?")
-      .run(status, tpHit, Date.now(), id);
+    this.updateSignalLifecycle(id, { status, tpHit });
   }
 
-  listSignals(options: {
-    limit?: number;
-    offset?: number;
-    exchange?: string;
-    symbol?: string;
-    direction?: string;
-    status?: SignalStatus;
-    timeframe?: string;
-  } = {}): TradingSignal[] {
+  updateSignalLifecycle(id: string, patch: LifecyclePatch): void {
+    const current = this.getSignal(id);
+    if (!current) return;
+    const next = {
+      status: patch.status ?? current.status,
+      tpHit: patch.tpHit ?? current.tpHit,
+      maePercent: patch.maePercent ?? current.maePercent,
+      mfePercent: patch.mfePercent ?? current.mfePercent,
+      durationMinutes: patch.durationMinutes ?? current.durationMinutes,
+      updatedAt: Date.now()
+    };
+    this.database
+      .prepare(
+        `UPDATE signals
+         SET status = @status, tp_hit = @tpHit, mae_percent = @maePercent,
+             mfe_percent = @mfePercent, duration_minutes = @durationMinutes,
+             updated_at = @updatedAt
+         WHERE id = @id`
+      )
+      .run({ id, ...next });
+  }
+
+  listSignals(options: SignalQueryOptions = {}): TradingSignal[] {
     const conditions: string[] = [];
     const params: Record<string, unknown> = {};
-    for (const key of ["exchange", "symbol", "direction", "status", "timeframe"] as const) {
+    for (const [key, column] of [
+      ["exchange", "exchange"],
+      ["symbol", "symbol"],
+      ["direction", "direction"],
+      ["status", "status"],
+      ["timeframe", "timeframe"],
+      ["mode", "mode"],
+      ["type", "type"]
+    ] as const) {
       const value = options[key];
       if (value) {
-        conditions.push(`${key} = @${key}`);
+        conditions.push(`${column} = @${key}`);
         params[key] = value;
       }
     }
-    params.limit = Math.min(options.limit ?? 100, 500);
+    if (options.from !== undefined) {
+      conditions.push("created_at >= @from");
+      params.from = options.from;
+    }
+    if (options.to !== undefined) {
+      conditions.push("created_at <= @to");
+      params.to = options.to;
+    }
+    params.limit = Math.min(options.limit ?? 100, 100_000);
     params.offset = Math.max(options.offset ?? 0, 0);
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.database
@@ -108,32 +188,66 @@ export class TerminalDatabase {
 
   getActiveSignals(): TradingSignal[] {
     const rows = this.database
-      .prepare<[], SignalRow>("SELECT * FROM signals WHERE status = 'active' ORDER BY created_at DESC")
+      .prepare<[], SignalRow>(
+        `SELECT * FROM signals
+         WHERE status IN ('active', 'tp1_hit')
+         ORDER BY created_at DESC`
+      )
       .all();
     return rows.map((row) => this.mapSignal(row));
   }
 
-  getSignalStats(): SignalStats {
+  getSignalStats(options: SignalExportFilters = {}): SignalStats {
+    const conditions: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (options.from !== undefined) {
+      conditions.push("created_at >= @from");
+      params.from = options.from;
+    }
+    if (options.to !== undefined) {
+      conditions.push("created_at <= @to");
+      params.to = options.to;
+    }
+    if (options.type) {
+      conditions.push("type = @type");
+      params.type = options.type;
+    }
+    if (options.mode) {
+      conditions.push("mode = @mode");
+      params.mode = options.mode;
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const row = this.database
-      .prepare<[], { total: number; active: number; wins: number; losses: number; pnl_percent: number; average_rr: number }>(
+      .prepare(
         `SELECT
           COUNT(*) AS total,
-          SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
-          SUM(CASE WHEN status = 'closed_tp' THEN 1 ELSE 0 END) AS wins,
-          SUM(CASE WHEN status = 'closed_sl' THEN 1 ELSE 0 END) AS losses,
+          SUM(CASE WHEN status IN ('active', 'tp1_hit') THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') THEN 1 ELSE 0 END) AS wins,
+          SUM(CASE WHEN status IN ('sl_hit', 'closed_sl') THEN 1 ELSE 0 END) AS losses,
+          COALESCE(AVG(CASE WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') THEN mae_percent END), 0) AS average_mae,
+          COALESCE(AVG(mfe_percent), 0) AS average_mfe,
           COALESCE(SUM(CASE
-            WHEN status = 'closed_tp' AND direction IN ('pump', 'liquidation_rebound') THEN (tp1 - entry_price) / entry_price * 100
-            WHEN status = 'closed_tp' AND direction = 'dump' THEN (entry_price - tp1) / entry_price * 100
-            WHEN status = 'closed_sl' AND direction IN ('pump', 'liquidation_rebound') THEN (stop_loss - entry_price) / entry_price * 100
-            WHEN status = 'closed_sl' AND direction = 'dump' THEN (entry_price - stop_loss) / entry_price * 100
+            WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') AND direction IN ('pump', 'liquidation_rebound') THEN (tp1 - entry_price) / entry_price * 100
+            WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') AND direction = 'dump' THEN (entry_price - tp1) / entry_price * 100
+            WHEN status IN ('sl_hit', 'closed_sl') AND direction IN ('pump', 'liquidation_rebound') THEN (stop_loss - entry_price) / entry_price * 100
+            WHEN status IN ('sl_hit', 'closed_sl') AND direction = 'dump' THEN (entry_price - stop_loss) / entry_price * 100
             ELSE 0 END), 0) AS pnl_percent,
           COALESCE(AVG(CASE
             WHEN direction IN ('pump', 'liquidation_rebound') THEN (tp2 - entry_price) / ABS(entry_price - stop_loss)
             WHEN direction = 'dump' THEN (entry_price - tp2) / ABS(entry_price - stop_loss)
             ELSE 0 END), 0) AS average_rr
-        FROM signals`
+        FROM signals ${where}`
       )
-      .get();
+      .get(params) as {
+        total: number;
+        active: number;
+        wins: number;
+        losses: number;
+        average_mae: number;
+        average_mfe: number;
+        pnl_percent: number;
+        average_rr: number;
+      };
     const decided = (row?.wins ?? 0) + (row?.losses ?? 0);
     return {
       total: row?.total ?? 0,
@@ -142,8 +256,84 @@ export class TerminalDatabase {
       losses: row?.losses ?? 0,
       winRate: decided > 0 ? round(((row?.wins ?? 0) / decided) * 100, 2) : 0,
       pnlPercent: round(row?.pnl_percent ?? 0, 2),
-      averageRR: round(row?.average_rr ?? 0, 2)
+      averageRR: round(row?.average_rr ?? 0, 2),
+      averageMaePercent: round(row?.average_mae ?? 0, 2),
+      averageMfePercent: round(row?.average_mfe ?? 0, 2)
     };
+  }
+
+  exportSignalsCsv(options: SignalExportFilters = {}): string {
+    const signals = this.listSignals({ ...options, limit: 100_000, offset: 0 });
+    const headers = [
+      "id",
+      "created_at",
+      "created_at_iso",
+      "updated_at",
+      "mode",
+      "type",
+      "detector_type",
+      "symbol",
+      "exchange",
+      "timeframe",
+      "direction",
+      "entry_price",
+      "sl_price",
+      "tp1_price",
+      "tp2_price",
+      "tp3_price",
+      "atr",
+      "rvol",
+      "candle_body_ratio",
+      "btc_trend",
+      "liquidation_volume_60s",
+      "mae_percent",
+      "mfe_percent",
+      "duration_minutes",
+      "expires_at",
+      "expires_at_iso",
+      "status",
+      "tp_hit",
+      "priority",
+      "confidence",
+      "price_change_percent",
+      "metadata"
+    ];
+    const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const rows = signals.map((signal) => [
+      signal.id,
+      signal.createdAt,
+      new Date(signal.createdAt).toISOString(),
+      signal.updatedAt,
+      signal.mode,
+      signal.type,
+      signal.detectorType,
+      signal.symbol,
+      signal.exchange,
+      signal.timeframe,
+      signal.direction,
+      signal.entryPrice,
+      signal.stopLoss,
+      signal.tp1,
+      signal.tp2,
+      signal.tp3,
+      signal.atr,
+      signal.rvol,
+      signal.candleBodyRatio,
+      signal.btcTrend,
+      signal.liquidationVolume60s,
+      signal.maePercent,
+      signal.mfePercent,
+      signal.durationMinutes,
+      signal.expiresAt,
+      signal.expiresAt > 0 ? new Date(signal.expiresAt).toISOString() : "",
+      signal.status,
+      signal.tpHit,
+      signal.priority,
+      signal.confidence,
+      signal.priceChangePercent,
+      JSON.stringify(signal.metadata)
+    ].map(escape).join(","));
+    return [headers.join(","), ...rows].join("\n");
   }
 
   insertLiquidation(event: LiquidationEvent): void {
@@ -208,6 +398,54 @@ export class TerminalDatabase {
     this.database.close();
   }
 
+  private migrate(): void {
+    const existing = new Set(
+      (this.database.prepare("PRAGMA table_info(signals)").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+    );
+    const detectorTypeExisted = existing.has("detector_type");
+    for (const [column, definition] of Object.entries(migrationColumns)) {
+      if (!existing.has(column)) {
+        this.database.exec(`ALTER TABLE signals ADD COLUMN ${column} ${definition}`);
+      }
+    }
+    if (detectorTypeExisted) {
+      this.database.exec(
+        `UPDATE signals
+         SET detector_type = CASE
+           WHEN detector_type IN ('volume_price', 'liquidation_cascade') THEN detector_type
+           ELSE 'volume_price'
+         END`
+      );
+    } else {
+      this.database.exec(
+        `UPDATE signals
+         SET detector_type = CASE
+           WHEN type IN ('volume_price', 'liquidation_cascade') THEN type
+           ELSE 'volume_price'
+         END`
+      );
+    }
+    this.database.exec(
+      `UPDATE signals SET type = CASE WHEN direction = 'dump' THEN 'dump' ELSE 'pump' END`
+    );
+    this.database.exec(
+      `UPDATE signals SET mode = CASE WHEN timeframe IN ('1m', '5m') THEN 'scalp' ELSE 'swing' END
+       WHERE mode NOT IN ('scalp', 'swing')`
+    );
+    this.database.exec(
+      `UPDATE signals SET status = CASE
+         WHEN status = 'closed_tp' THEN 'tp1_hit'
+         WHEN status = 'closed_sl' THEN 'sl_hit'
+         ELSE status
+       END WHERE status IN ('closed_tp', 'closed_sl')`
+    );
+    this.database.exec(
+      `CREATE INDEX IF NOT EXISTS idx_signals_mode_type ON signals(mode, type)`
+    );
+  }
+
   private mapSignal(row: SignalRow): TradingSignal {
     return {
       id: row.id,
@@ -216,8 +454,11 @@ export class TerminalDatabase {
       exchange: row.exchange,
       symbol: row.symbol,
       timeframe: row.timeframe,
+      mode: row.mode ?? "scalp",
       direction: row.direction,
-      type: row.type,
+      type: row.type === "dump" ? "dump" : "pump",
+      detectorType: row.detector_type === "liquidation_cascade" ? "liquidation_cascade" : "volume_price",
+      priority: row.priority ?? "normal",
       confidence: row.confidence,
       entryPrice: row.entry_price,
       stopLoss: row.stop_loss,
@@ -225,7 +466,15 @@ export class TerminalDatabase {
       tp2: row.tp2,
       tp3: row.tp3,
       atr: row.atr,
+      rvol: row.rvol ?? row.volume_ratio,
       volumeRatio: row.volume_ratio,
+      candleBodyRatio: row.candle_body_ratio ?? 0,
+      btcTrend: row.btc_trend ?? "neutral",
+      liquidationVolume60s: row.liquidation_volume_60s ?? 0,
+      maePercent: row.mae_percent ?? 0,
+      mfePercent: row.mfe_percent ?? 0,
+      durationMinutes: row.duration_minutes ?? 0,
+      expiresAt: row.expires_at ?? 0,
       priceChangePercent: row.price_change_percent,
       status: row.status,
       tpHit: row.tp_hit,

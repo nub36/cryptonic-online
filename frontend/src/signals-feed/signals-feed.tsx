@@ -2,7 +2,14 @@ import { Activity, Radio } from "lucide-react";
 import { SegmentedControl } from "../components-ui/segmented-control";
 import { Select } from "../components-ui/select";
 import { useTerminalStore } from "../stores/terminal-store";
-import type { SignalDirection, SignalStatus, Timeframe, TradingSignal } from "../types";
+import type {
+  SignalDirection,
+  SignalStatus,
+  SignalType,
+  Timeframe,
+  TradingMode,
+  TradingSignal
+} from "../types";
 import { SignalCard } from "./signal-card";
 
 export function SignalsFeed({
@@ -17,10 +24,12 @@ export function SignalsFeed({
   const selectMarket = useTerminalStore((state) => state.selectMarket);
 
   const filtered = signals.filter((signal) => {
+    if (filters.signalType !== "all" && signal.type !== filters.signalType) return false;
+    if (filters.signalMode !== "all" && signal.mode !== filters.signalMode) return false;
     if (filters.signalDirection !== "all" && signal.direction !== filters.signalDirection) return false;
     if (filters.signalStatus !== "all" && signal.status !== filters.signalStatus) return false;
     if (filters.signalTimeframe !== "all" && signal.timeframe !== filters.signalTimeframe) return false;
-    if (signal.volumeRatio < filters.minSignalVolumeRatio) return false;
+    if (signal.rvol < filters.minSignalVolumeRatio) return false;
     return true;
   });
 
@@ -36,28 +45,54 @@ export function SignalsFeed({
             <Radio className="h-3 w-3 animate-pulse" /> Live
           </div>
         </div>
-        <SegmentedControl<SignalDirection | "all">
-          value={filters.signalDirection}
+
+        <SegmentedControl<SignalType | "all">
+          value={filters.signalType}
           options={[
             { value: "all", label: "Все" },
-            { value: "pump", label: "Pump" },
-            { value: "dump", label: "Dump" },
-            { value: "liquidation_rebound", label: "Rebound" }
+            { value: "pump", label: "Памп" },
+            { value: "dump", label: "Дамп" }
           ]}
-          onChange={(value) => setFilters({ signalDirection: value })}
+          onChange={(value) => setFilters({ signalType: value })}
         />
-        <SegmentedControl<SignalStatus | "all">
+        <SegmentedControl<TradingMode | "all">
           className="mt-2"
-          value={filters.signalStatus}
+          value={filters.signalMode}
           options={[
-            { value: "all", label: "Любой статус" },
-            { value: "active", label: "Активные" },
-            { value: "closed_tp", label: "TP" },
-            { value: "closed_sl", label: "SL" }
+            { value: "all", label: "Любой режим" },
+            { value: "scalp", label: "Скальп" },
+            { value: "swing", label: "Свинг" }
           ]}
-          onChange={(value) => setFilters({ signalStatus: value })}
+          onChange={(value) => setFilters({ signalMode: value })}
         />
+
         <div className="mt-2 grid grid-cols-2 gap-2">
+          <Select
+            value={filters.signalDirection}
+            onChange={(event) =>
+              setFilters({ signalDirection: event.target.value as SignalDirection | "all" })
+            }
+            aria-label="Направление сигнала"
+          >
+            <option value="all">Любое направление</option>
+            <option value="pump">Long / Pump</option>
+            <option value="dump">Short / Dump</option>
+            <option value="liquidation_rebound">Liquidation rebound</option>
+          </Select>
+          <Select
+            value={filters.signalStatus}
+            onChange={(event) =>
+              setFilters({ signalStatus: event.target.value as SignalStatus | "all" })
+            }
+            aria-label="Статус сигнала"
+          >
+            <option value="all">Любой статус</option>
+            <option value="active">Активен</option>
+            <option value="tp1_hit">TP1</option>
+            <option value="tp2_hit">TP2</option>
+            <option value="sl_hit">Stop Loss</option>
+            <option value="expired">Истек</option>
+          </Select>
           <Select
             value={filters.signalTimeframe}
             onChange={(event) =>
@@ -76,22 +111,23 @@ export function SignalsFeed({
           <Select
             value={filters.minSignalVolumeRatio}
             onChange={(event) => setFilters({ minSignalVolumeRatio: Number(event.target.value) })}
-            aria-label="Минимальный volume ratio"
+            aria-label="Минимальный RVOL"
           >
-            <option value={0}>Volume: любой</option>
-            <option value={2}>Volume: &gt; 2x</option>
-            <option value={4}>Volume: &gt; 4x</option>
-            <option value={8}>Volume: &gt; 8x</option>
+            <option value={0}>RVOL: любой</option>
+            <option value={2.5}>RVOL: &gt;= 2.5x</option>
+            <option value={3.5}>RVOL: &gt;= 3.5x</option>
+            <option value={5}>RVOL: &gt;= 5x</option>
           </Select>
         </div>
       </div>
+
       <div className="flex-1 space-y-2 overflow-y-auto overflow-x-hidden pt-3">
         {filtered.length === 0 ? (
           <div className="flex h-56 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.07] text-center">
             <Activity className="h-8 w-8 text-slate-700" />
             <div className="mt-3 text-xs font-medium text-slate-400">Сигналов пока нет</div>
             <div className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-slate-600">
-              Детектор отслеживает всплески объёма и ценовой импульс по топ-100 рынкам.
+              Детектор отслеживает RVOL, импульс цены и качество сигнальной свечи по топ-100 рынкам.
             </div>
           </div>
         ) : (

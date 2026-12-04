@@ -81,11 +81,11 @@ export function useTerminalData(): void {
         if (event.type === "signal:new") {
           const signal = event.payload as TradingSignal;
           current.addSignal(signal);
-          if (current.soundEnabled) playNotificationSound(signal.direction === "dump" ? "danger" : "success");
+          if (current.soundEnabled) playNotificationSound(signal.type === "dump" ? "danger" : "success");
           current.pushToast({
-            title: signal.direction === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
+            title: signal.type === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
             message: `${signal.symbol} · Entry ${signal.entryPrice}`,
-            tone: signal.direction === "dump" ? "danger" : "success"
+            tone: signal.type === "dump" ? "danger" : "success"
           });
         } else if (event.type === "signal:update") {
           current.updateSignal(event.payload as TradingSignal);

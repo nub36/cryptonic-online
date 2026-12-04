@@ -1,8 +1,39 @@
-import { ArrowDownRight, ArrowUpRight, Clock3, Droplets, Target } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Clock3, Droplets, Gauge, Target } from "lucide-react";
 import { Badge } from "../components-ui/badge";
 import { formatDateTime, formatPercent, formatPrice } from "../lib/format";
 import { cn } from "../lib/utils";
-import type { TradingSignal } from "../types";
+import type { SignalStatus, TradingSignal } from "../types";
+
+const statusPresentation: Record<SignalStatus, { label: string; className: string }> = {
+  active: {
+    label: "Активен",
+    className: "bg-terminal-cyan/10 text-terminal-cyan"
+  },
+  tp1_hit: {
+    label: "TP1 достигнут",
+    className: "bg-terminal-green/10 text-terminal-green"
+  },
+  tp2_hit: {
+    label: "TP2 достигнут",
+    className: "bg-terminal-green/10 text-terminal-green"
+  },
+  sl_hit: {
+    label: "Stop Loss",
+    className: "bg-terminal-red/10 text-terminal-red"
+  },
+  expired: {
+    label: "Истек",
+    className: "bg-white/[0.06] text-slate-500"
+  },
+  closed_tp: {
+    label: "Закрыт по TP",
+    className: "bg-terminal-green/10 text-terminal-green"
+  },
+  closed_sl: {
+    label: "Выбит по SL",
+    className: "bg-terminal-red/10 text-terminal-red"
+  }
+};
 
 export function SignalCard({
   signal,
@@ -13,7 +44,12 @@ export function SignalCard({
   selected: boolean;
   onClick: () => void;
 }) {
-  const isDump = signal.direction === "dump";
+  const isDump = signal.type === "dump";
+  const riskDistance = Math.abs(signal.entryPrice - signal.stopLoss);
+  const rewardDistance = Math.abs(signal.tp2 - signal.entryPrice);
+  const averageRR = riskDistance > 0 ? rewardDistance / riskDistance : 0;
+  const status = statusPresentation[signal.status];
+
   return (
     <button
       type="button"
@@ -26,29 +62,30 @@ export function SignalCard({
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
               className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-lg",
+                "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
                 isDump ? "bg-terminal-red/10 text-terminal-red" : "bg-terminal-green/10 text-terminal-green"
               )}
             >
               {isDump ? <ArrowDownRight className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
             </span>
-            <div>
-              <div className="font-mono text-xs font-semibold text-white">{signal.symbol}</div>
-              <div className="mt-0.5 text-[9px] uppercase tracking-[0.15em] text-slate-600">
-                {signal.exchange} · {signal.timeframe}
+            <div className="min-w-0">
+              <div className="truncate font-mono text-xs font-semibold text-white">{signal.symbol}</div>
+              <div className="mt-0.5 truncate text-[9px] uppercase tracking-[0.12em] text-slate-600">
+                {signal.exchange} · {signal.timeframe} · {signal.mode}
               </div>
             </div>
           </div>
         </div>
-        <div className="flex flex-col items-end gap-1">
+        <div className="flex shrink-0 flex-col items-end gap-1">
           <Badge tone={isDump ? "red" : "green"}>{isDump ? "Dump" : "Pump"}</Badge>
-          <span className="font-mono text-[10px] text-slate-500">{signal.confidence}% confidence</span>
+          <span className="font-mono text-[9px] text-slate-500">{signal.confidence}% confidence</span>
         </div>
       </div>
+
       <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-terminal-950/45 p-2 font-mono text-[9px] sm:grid-cols-4">
         <div>
           <div className="text-slate-600">ENTRY</div>
@@ -67,31 +104,42 @@ export function SignalCard({
           <div className="mt-0.5 text-terminal-red">{formatPrice(signal.stopLoss)}</div>
         </div>
       </div>
+
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[9px] text-slate-500">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1">
-            <Droplets className="h-3 w-3" /> VOL {signal.volumeRatio.toFixed(1)}x
+            <Droplets className="h-3 w-3" /> RVOL {signal.rvol.toFixed(1)}x
           </span>
           <span className="flex items-center gap-1">
-            <Target className="h-3 w-3" /> R:R 1:{signal.direction === "dump" ? "2.0" : "2.0"}
+            <Gauge className="h-3 w-3" /> BODY {signal.candleBodyRatio.toFixed(0)}%
+          </span>
+          <span className="flex items-center gap-1">
+            <Target className="h-3 w-3" /> R:R 1:{averageRR.toFixed(1)}
           </span>
         </div>
         <span className="flex items-center gap-1">
           <Clock3 className="h-3 w-3" /> {formatDateTime(signal.createdAt)}
         </span>
       </div>
+
+      <div
+        className={cn(
+          "mt-2 rounded-md px-2 py-1 text-center text-[9px] font-semibold uppercase tracking-[0.12em]",
+          status.className
+        )}
+      >
+        {status.label}
+        {signal.status === "tp1_hit" || signal.status === "tp2_hit" ? ` · TP${signal.tpHit}` : ""}
+      </div>
+
       {signal.status !== "active" ? (
-        <div
-          className={cn(
-            "mt-2 rounded-md px-2 py-1 text-center text-[9px] font-semibold uppercase tracking-[0.12em]",
-            signal.status === "closed_tp"
-              ? "bg-terminal-green/10 text-terminal-green"
-              : "bg-terminal-red/10 text-terminal-red"
-          )}
-        >
-          {signal.status === "closed_tp" ? `Закрыт по TP${signal.tpHit || 1}` : "Выбит по SL"}
+        <div className="mt-2 grid grid-cols-3 gap-2 text-center font-mono text-[9px] text-slate-600">
+          <span>MAE {signal.maePercent.toFixed(2)}%</span>
+          <span>MFE {signal.mfePercent.toFixed(2)}%</span>
+          <span>{Math.round(signal.durationMinutes)} min</span>
         </div>
       ) : null}
+
       {Math.abs(signal.priceChangePercent) > 0 ? (
         <div className="mt-2 text-right text-[9px] text-slate-600">
           Импульс {formatPercent(signal.priceChangePercent)}

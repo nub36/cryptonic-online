@@ -27,7 +27,7 @@ import { MarketOverview } from "./market-overview";
 import { formatCompactUsd, formatPercent } from "./lib/format";
 import { SignalsFeed } from "./signals-feed/signals-feed";
 import { useTerminalStore } from "./stores/terminal-store";
-import type { SignalDirection, TradingSignal } from "./types";
+import type { SignalType, TradingSignal } from "./types";
 
 type SheetKind = "pump" | "dump" | "all" | "liquidations" | "stats" | "filters";
 
@@ -41,9 +41,8 @@ export function App() {
   const setFilters = useTerminalStore((state) => state.setFilters);
   const setSettingsOpen = useTerminalStore((state) => state.setSettingsOpen);
 
-  const openSignalSheet = (kind: "pump" | "dump" | "all") => {
-    const direction: SignalDirection | "all" = kind === "all" ? "all" : kind;
-    setFilters({ signalDirection: direction, signalStatus: "all" });
+  const openSignalSheet = (kind: SignalType | "all") => {
+    setFilters({ signalType: kind, signalDirection: "all", signalStatus: "all" });
     setSheet(kind);
   };
 

@@ -34,3 +34,36 @@ export function calculateVolumeRatio(candles: Candle[], recentCandles: number): 
   const baselineAverage = average(baseline);
   return baselineAverage > 0 ? average(recent) / baselineAverage : 0;
 }
+
+export function calculateCurrentVolumeRatio(candles: Candle[], baselineCandles = 30): number {
+  if (candles.length < baselineCandles + 1) return 0;
+  const current = candles.at(-1)!.volume;
+  const baseline = candles.slice(-baselineCandles - 1, -1).map((candle) => candle.volume);
+  const baselineAverage = average(baseline);
+  return baselineAverage > 0 ? current / baselineAverage : 0;
+}
+
+export function calculateCandleBodyRatio(candle: Candle): number {
+  const range = candle.high - candle.low;
+  return range > 0 ? (Math.abs(candle.close - candle.open) / range) * 100 : 0;
+}
+
+export function hasNoCounterShadow(candle: Candle, direction: "pump" | "dump"): boolean {
+  const range = candle.high - candle.low;
+  if (range <= 0) return false;
+  const counterShadow =
+    direction === "pump"
+      ? candle.high - Math.max(candle.open, candle.close)
+      : Math.min(candle.open, candle.close) - candle.low;
+  return counterShadow <= range * 0.001;
+}
+
+export function calculateEma(values: number[], period: 20): number {
+  if (values.length === 0) return 0;
+  const multiplier = 2 / (period + 1);
+  let ema = values[0];
+  for (let index = 1; index < values.length; index += 1) {
+    ema = values[index] * multiplier + ema * (1 - multiplier);
+  }
+  return ema;
+}

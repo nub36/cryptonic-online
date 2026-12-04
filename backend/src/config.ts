@@ -19,7 +19,7 @@ const envSchema = z.object({
   VOLUME_SPIKE_PERCENT: z.coerce.number().min(100).default(180),
   PRICE_IMPULSE_PERCENT: z.coerce.number().min(0.1).default(1.8),
   IMPULSE_CANDLES: z.coerce.number().int().min(1).max(20).default(3),
-  SIGNAL_COOLDOWN_MINUTES: z.coerce.number().int().min(1).default(15),
+  SIGNAL_COOLDOWN_MINUTES: z.coerce.number().int().min(45).default(45),
   MIN_LIQUIDATION_USDT: z.coerce.number().min(0).default(50_000),
   ENABLE_BINANCE_LIQUIDATIONS: booleanish.default(true),
   ENABLE_BYBIT_LIQUIDATIONS: booleanish.default(false),
