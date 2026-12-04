@@ -82,6 +82,17 @@ Each signal stores calibration telemetry including `mode`, `type`, `rvol`, candl
 
 A liquidation cascade creates an additional `liquidation_cascade` detector source. Long liquidation cascades can indicate a capitulation rebound; short cascades map to dump continuation.
 
+## Chart Analytics
+
+The chart toolbar enables independent layers for EMA 20/50/200, Bollinger Bands (20, 2), RSI (14), Order Blocks, Fair Value Gaps and Fibonacci retracement.
+
+- EMA uses yellow, cyan and purple trend lines.
+- Bollinger renders upper, SMA-20 middle and lower bands.
+- RSI opens a synchronized lower panel with a fixed 0-100 scale and dashed 70/30 levels.
+- Bullish and bearish Order Blocks are highlighted as translucent green/red zones.
+- Bullish and bearish FVGs are rendered as dashed imbalance zones.
+- Fibonacci levels are calculated from local swing extremes, with 0.618 highlighted as the golden pocket.
+
 ## REST API
 
 | Method | Endpoint | Description |

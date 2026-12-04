@@ -16,6 +16,36 @@ import { apiGet } from "../lib/api";
 import { formatPrice } from "../lib/format";
 import { useTerminalStore } from "../stores/terminal-store";
 import type { Candle, Timeframe } from "../types";
+import {
+  calculateBollingerBands,
+  calculateEmaSeries,
+  calculateFibonacciLevels,
+  calculateRsiSeries,
+  findFairValueGaps,
+  findOrderBlocks,
+  type MarketZone
+} from "./chart-analytics";
+
+type IndicatorKey =
+  | "ema"
+  | "bollinger"
+  | "rsi"
+  | "orderBlocks"
+  | "fvg"
+  | "fibonacci";
+
+type IndicatorFlags = Record<IndicatorKey, boolean>;
+
+type ZoneGeometry = {
+  id: string;
+  source: MarketZone["source"];
+  kind: MarketZone["kind"];
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 const timeframeOptions: Array<{ value: Timeframe; label: string }> = [
   { value: "1m", label: "1m" },
@@ -26,15 +56,44 @@ const timeframeOptions: Array<{ value: Timeframe; label: string }> = [
   { value: "1d", label: "1D" }
 ];
 
+const indicatorOptions: Array<{ key: IndicatorKey; label: string; accent: string }> = [
+  { key: "ema", label: "EMA 20/50/200", accent: "#facc15" },
+  { key: "bollinger", label: "Bollinger", accent: "#22d3ee" },
+  { key: "rsi", label: "RSI", accent: "#a78bfa" },
+  { key: "orderBlocks", label: "Order Blocks", accent: "#34d399" },
+  { key: "fvg", label: "FVG (Имбаланс)", accent: "#f59e0b" },
+  { key: "fibonacci", label: "Фибоначчи", accent: "#fbbf24" }
+];
+
+const defaultIndicatorFlags: IndicatorFlags = {
+  ema: true,
+  bollinger: true,
+  rsi: true,
+  orderBlocks: false,
+  fvg: false,
+  fibonacci: false
+};
+
+const formatRatio = (ratio: number): string => ratio.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+
 export function PriceChart() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const rsiContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi>();
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick">>();
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram">>();
-  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const rsiChartRef = useRef<IChartApi>();
+  const rsiSeriesRef = useRef<ISeriesApi<"Line">>();
+  const indicatorSeriesRef = useRef<Record<string, ISeriesApi<"Line"> | undefined>>({});
+  const fibPriceLinesRef = useRef<IPriceLine[]>([]);
+  const signalPriceLinesRef = useRef<IPriceLine[]>([]);
+  const rsiPriceLinesRef = useRef<IPriceLine[]>([]);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [indicatorFlags, setIndicatorFlags] = useState<IndicatorFlags>(defaultIndicatorFlags);
+  const [zoneGeometry, setZoneGeometry] = useState<ZoneGeometry[]>([]);
+  const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
   const selected = useTerminalStore((state) => state.selected);
   const signals = useTerminalStore((state) => state.signals);
   const selectMarket = useTerminalStore((state) => state.selectMarket);
@@ -56,6 +115,15 @@ export function PriceChart() {
       ),
     [signals, selected]
   );
+
+  const marketZones = useMemo(() => {
+    const zones: MarketZone[] = [];
+    if (indicatorFlags.orderBlocks) zones.push(...findOrderBlocks(candles));
+    if (indicatorFlags.fvg) zones.push(...findFairValueGaps(candles));
+    return zones;
+  }, [candles, indicatorFlags.orderBlocks, indicatorFlags.fvg]);
+
+  const rsiData = useMemo(() => calculateRsiSeries(candles, 14), [candles]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -107,15 +175,18 @@ export function PriceChart() {
     volumeSeriesRef.current = volumeSeries;
 
     const observer = new ResizeObserver(([entry]) => {
-      chart.applyOptions({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height
-      });
+      const width = Math.max(1, entry.contentRect.width);
+      const height = Math.max(1, entry.contentRect.height);
+      setChartSize({ width, height });
+      chart.applyOptions({ width, height });
     });
     observer.observe(container);
     return () => {
       observer.disconnect();
       chart.remove();
+      chartRef.current = undefined;
+      candleSeriesRef.current = undefined;
+      volumeSeriesRef.current = undefined;
     };
   }, []);
 
@@ -127,7 +198,7 @@ export function PriceChart() {
       exchange: selected.exchange,
       symbol: selected.symbol,
       timeframe: selected.timeframe,
-      limit: "180"
+      limit: "300"
     });
     const load = async () => {
       try {
@@ -184,10 +255,74 @@ export function PriceChart() {
   }, [candles, signals, selected]);
 
   useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const series = indicatorSeriesRef.current;
+    const bollinger = calculateBollingerBands(candles);
+    const definitions: Array<{
+      key: string;
+      enabled: boolean;
+      data: Array<{ time: number; value: number }>;
+      color: string;
+      width: 1 | 2;
+    }> = [
+      { key: "ema20", enabled: indicatorFlags.ema, data: calculateEmaSeries(candles, 20), color: "#facc15", width: 1 },
+      { key: "ema50", enabled: indicatorFlags.ema, data: calculateEmaSeries(candles, 50), color: "#22d3ee", width: 1 },
+      { key: "ema200", enabled: indicatorFlags.ema, data: calculateEmaSeries(candles, 200), color: "#a78bfa", width: 2 },
+      { key: "bbUpper", enabled: indicatorFlags.bollinger, data: bollinger.upper, color: "#22d3ee", width: 1 },
+      { key: "bbMiddle", enabled: indicatorFlags.bollinger, data: bollinger.middle, color: "#64748b", width: 1 },
+      { key: "bbLower", enabled: indicatorFlags.bollinger, data: bollinger.lower, color: "#60a5fa", width: 1 }
+    ];
+
+    for (const definition of definitions) {
+      const current = series[definition.key];
+      if (!definition.enabled) {
+        if (current) {
+          chart.removeSeries(current);
+          series[definition.key] = undefined;
+        }
+        continue;
+      }
+      const target = current ?? chart.addLineSeries({
+        color: definition.color,
+        lineWidth: definition.width,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false
+      });
+      series[definition.key] = target;
+      target.setData(definition.data.map((point) => ({
+        time: point.time as UTCTimestamp,
+        value: point.value
+      })));
+    }
+  }, [candles, indicatorFlags]);
+
+  useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
-    for (const line of priceLinesRef.current) series.removePriceLine(line);
-    priceLinesRef.current = [];
+    for (const line of fibPriceLinesRef.current) series.removePriceLine(line);
+    fibPriceLinesRef.current = [];
+    if (!indicatorFlags.fibonacci) return;
+    const levels = calculateFibonacciLevels(candles);
+    fibPriceLinesRef.current = levels.map((level) => {
+      const isGoldenPocket = level.ratio === 0.618;
+      return series.createPriceLine({
+        price: level.price,
+        color: isGoldenPocket ? "#f59e0b" : "rgba(148,163,184,.62)",
+        lineWidth: isGoldenPocket ? 2 : 1,
+        lineStyle: isGoldenPocket ? LineStyle.Solid : LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `${formatRatio(level.ratio)} · ${formatPrice(level.price)}`
+      });
+    });
+  }, [candles, indicatorFlags.fibonacci]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    for (const line of signalPriceLinesRef.current) series.removePriceLine(line);
+    signalPriceLinesRef.current = [];
     if (!activeSignal) return;
     const definitions = [
       { value: activeSignal.entryPrice, color: "#3b82f6", title: "ENTRY" },
@@ -196,7 +331,7 @@ export function PriceChart() {
       { value: activeSignal.tp3, color: "#24c78b", title: "TP 3" },
       { value: activeSignal.stopLoss, color: "#f05252", title: "STOP" }
     ];
-    priceLinesRef.current = definitions.map((definition) =>
+    signalPriceLinesRef.current = definitions.map((definition) =>
       series.createPriceLine({
         price: definition.value,
         color: definition.color,
@@ -207,6 +342,154 @@ export function PriceChart() {
       })
     );
   }, [activeSignal]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = candleSeriesRef.current;
+    if (!chart || !series) return;
+    let frame = 0;
+    const computeGeometry = () => {
+      frame = 0;
+      const width = Math.max(1, containerRef.current?.clientWidth ?? chartSize.width);
+      const height = Math.max(1, containerRef.current?.clientHeight ?? chartSize.height);
+      const geometry: ZoneGeometry[] = [];
+      for (const zone of marketZones) {
+        const start = chart.timeScale().timeToCoordinate(zone.startTime as UTCTimestamp);
+        const end = chart.timeScale().timeToCoordinate(zone.endTime as UTCTimestamp);
+        const high = series.priceToCoordinate(zone.high);
+        const low = series.priceToCoordinate(zone.low);
+        if (start === null || high === null || low === null) continue;
+        const left = Math.max(0, Math.min(width, Number(start)));
+        const right = end === null ? width : Math.max(left + 1, Math.min(width, Number(end)));
+        const top = Math.max(0, Math.min(height, Number(high)));
+        const bottom = Math.max(top + 1, Math.min(height, Number(low)));
+        geometry.push({
+          id: zone.id,
+          source: zone.source,
+          kind: zone.kind,
+          label: zone.label,
+          x: left,
+          y: top,
+          width: Math.max(1, right - left),
+          height: Math.max(1, bottom - top)
+        });
+      }
+      setZoneGeometry(geometry);
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(computeGeometry);
+    };
+    computeGeometry();
+    chart.timeScale().subscribeVisibleTimeRangeChange(schedule);
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(schedule);
+    };
+  }, [marketZones, chartSize]);
+
+  useEffect(() => {
+    if (!indicatorFlags.rsi) {
+      if (rsiChartRef.current) {
+        rsiChartRef.current.remove();
+        rsiChartRef.current = undefined;
+        rsiSeriesRef.current = undefined;
+      }
+      return;
+    }
+    const container = rsiContainerRef.current;
+    if (!container) return;
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height: container.clientHeight,
+      layout: {
+        background: { type: ColorType.Solid, color: "#0b1018" },
+        textColor: "#768497",
+        fontFamily: "Inter, ui-sans-serif, system-ui",
+        fontSize: 10
+      },
+      grid: {
+        vertLines: { color: "rgba(255,255,255,.025)" },
+        horzLines: { color: "rgba(255,255,255,.025)" }
+      },
+      rightPriceScale: {
+        borderColor: "rgba(255,255,255,.07)",
+        scaleMargins: { top: 0.08, bottom: 0.08 }
+      },
+      timeScale: {
+        borderColor: "rgba(255,255,255,.07)",
+        visible: false
+      }
+    });
+    const series = chart.addLineSeries({
+      color: "#a78bfa",
+      lineWidth: 2,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 }
+      })
+    });
+    rsiChartRef.current = chart;
+    rsiSeriesRef.current = series;
+    rsiPriceLinesRef.current = [
+      series.createPriceLine({ price: 70, color: "#f05252", lineStyle: LineStyle.Dashed, lineWidth: 1, title: "RSI 70" }),
+      series.createPriceLine({ price: 30, color: "#24c78b", lineStyle: LineStyle.Dashed, lineWidth: 1, title: "RSI 30" })
+    ];
+    const observer = new ResizeObserver(([entry]) => {
+      chart.applyOptions({
+        width: Math.max(1, entry.contentRect.width),
+        height: Math.max(1, entry.contentRect.height)
+      });
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      chart.remove();
+      rsiChartRef.current = undefined;
+      rsiSeriesRef.current = undefined;
+      rsiPriceLinesRef.current = [];
+    };
+  }, [indicatorFlags.rsi]);
+
+  useEffect(() => {
+    const series = rsiSeriesRef.current;
+    if (!series) return;
+    series.setData(rsiData.map((point) => ({
+      time: point.time as UTCTimestamp,
+      value: point.value
+    })));
+    rsiChartRef.current?.timeScale().fitContent();
+  }, [rsiData, indicatorFlags.rsi]);
+
+  useEffect(() => {
+    const mainChart = chartRef.current;
+    const rsiChart = rsiChartRef.current;
+    if (!mainChart || !rsiChart) return;
+    let syncing = false;
+    const syncToRsi = (range: { from: number; to: number } | null) => {
+      if (!range || syncing) return;
+      syncing = true;
+      rsiChart.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+    };
+    const syncToMain = (range: { from: number; to: number } | null) => {
+      if (!range || syncing) return;
+      syncing = true;
+      mainChart.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+    };
+    mainChart.timeScale().subscribeVisibleLogicalRangeChange(syncToRsi);
+    rsiChart.timeScale().subscribeVisibleLogicalRangeChange(syncToMain);
+    syncToRsi(mainChart.timeScale().getVisibleLogicalRange());
+    return () => {
+      mainChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncToRsi);
+      rsiChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncToMain);
+    };
+  }, [indicatorFlags.rsi, candles]);
+
+  const toggleIndicator = (key: IndicatorKey) => {
+    setIndicatorFlags((current) => ({ ...current, [key]: !current[key] }));
+  };
 
   const latest = candles.at(-1);
   return (
@@ -226,12 +509,12 @@ export function PriceChart() {
               {activeSignal ? (
                 <span
                   className={
-                    activeSignal.direction === "dump"
+                    activeSignal.type === "dump"
                       ? "text-xs font-medium text-terminal-red"
                       : "text-xs font-medium text-terminal-green"
                   }
                 >
-                  {activeSignal.direction === "dump" ? "▼ SHORT BIAS" : "▲ LONG BIAS"}
+                  {activeSignal.type === "dump" ? "▼ SHORT BIAS" : "▲ LONG BIAS"}
                 </span>
               ) : null}
             </div>
@@ -257,6 +540,7 @@ export function PriceChart() {
             </div>
           ) : null}
         </div>
+
         <div className="mt-2 overflow-hidden">
           <SegmentedControl<Timeframe>
             value={selected.timeframe}
@@ -264,9 +548,78 @@ export function PriceChart() {
             onChange={(timeframe) => selectMarket({ ...selected, timeframe })}
           />
         </div>
+
+        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Индикаторы графика">
+          {indicatorOptions.map((option) => {
+            const active = indicatorFlags[option.key];
+            return (
+              <button
+                key={option.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggleIndicator(option.key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[9px] font-semibold uppercase tracking-[0.08em] transition ${
+                  active
+                    ? "border-white/15 bg-white/[0.08] text-slate-100"
+                    : "border-white/[0.06] bg-white/[0.015] text-slate-600 hover:border-white/15 hover:text-slate-300"
+                }`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: active ? option.accent : "#334155" }}
+                />
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
+
       <div className="relative min-h-[300px] flex-1">
         <div ref={containerRef} className="absolute inset-0" />
+        <div className="pointer-events-none absolute inset-0">
+          <svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${Math.max(1, chartSize.width)} ${Math.max(1, chartSize.height)}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {zoneGeometry.map((zone) => {
+              const isBullish = zone.kind === "bullish";
+              const fill = isBullish
+                ? zone.source === "order_block" ? "rgba(36,199,139,.13)" : "rgba(36,199,139,.08)"
+                : zone.source === "order_block" ? "rgba(240,82,82,.13)" : "rgba(240,82,82,.08)";
+              const stroke = isBullish ? "rgba(36,199,139,.55)" : "rgba(240,82,82,.55)";
+              return (
+                <g key={zone.id}>
+                  <rect
+                    x={zone.x}
+                    y={zone.y}
+                    width={zone.width}
+                    height={zone.height}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth="1"
+                    strokeDasharray={zone.source === "fvg" ? "4 3" : "0"}
+                  />
+                  {zone.width > 72 && zone.height > 14 ? (
+                    <text
+                      x={zone.x + 6}
+                      y={zone.y + 12}
+                      fill={isBullish ? "#24c78b" : "#f05252"}
+                      fontSize="9"
+                      fontFamily="Inter, sans-serif"
+                      fontWeight="600"
+                    >
+                      {zone.label}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
         {loading ? (
           <div className="absolute inset-0 flex items-center justify-center bg-terminal-900/50 text-xs text-slate-500">
             Загрузка рыночных данных…
@@ -278,6 +631,15 @@ export function PriceChart() {
           </div>
         ) : null}
       </div>
+
+      {indicatorFlags.rsi ? (
+        <div className="relative h-[112px] shrink-0 border-t border-white/[0.06]">
+          <div ref={rsiContainerRef} className="absolute inset-0" />
+          <div className="pointer-events-none absolute left-3 top-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-violet-300">
+            RSI 14
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
