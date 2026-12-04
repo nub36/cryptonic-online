@@ -100,6 +100,30 @@ describe("chart analytics", () => {
     });
   });
 
+  it("detects a two-candle movement and closes a mitigated block", () => {
+    const candles = [
+      candle(0, { open: 100, close: 100, high: 100.3, low: 99.8 }),
+      candle(1, { open: 100, close: 100, high: 100.3, low: 99.8 }),
+      candle(2, { open: 99.4, close: 98.8, high: 99.5, low: 98.6 }),
+      candle(3, { open: 99.5, close: 100.5, high: 100.7, low: 99.4 }),
+      candle(4, { open: 100.5, close: 102, high: 102.2, low: 100.4 }),
+      candle(5, { open: 100, close: 100, high: 100.2, low: 99.2 }),
+      candle(6, { open: 100, close: 100, high: 100.1, low: 99.9 }),
+      candle(7, { open: 100, close: 100, high: 100.1, low: 99.9 }),
+      candle(8, { open: 100, close: 100, high: 100.1, low: 99.9 })
+    ];
+
+    const blocks = findOrderBlocks(candles);
+    expect(blocks[0]).toMatchObject({
+      kind: "bullish",
+      source: "order_block",
+      startTime: candles[2].time,
+      endTime: candles[5].time,
+      low: 98.6,
+      high: 99.4
+    });
+  });
+
   it("calculates Fibonacci retracement levels from local swings", () => {
     const candles = Array.from({ length: 13 }, (_, index) => {
       if (index === 2) return candle(index, { open: 92, close: 91, high: 93, low: 90 });

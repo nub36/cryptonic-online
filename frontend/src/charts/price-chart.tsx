@@ -47,6 +47,14 @@ type ZoneGeometry = {
   height: number;
 };
 
+type FibonacciLabelGeometry = {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+};
+
 const timeframeOptions: Array<{ value: Timeframe; label: string }> = [
   { value: "1m", label: "1m" },
   { value: "5m", label: "5m" },
@@ -74,7 +82,14 @@ const defaultIndicatorFlags: IndicatorFlags = {
   fibonacci: false
 };
 
-const formatRatio = (ratio: number): string => ratio.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+const formatRatio = (ratio: number): string => {
+  if (ratio === 0) return "0.0";
+  if (ratio === 1) return "1.0";
+  return ratio.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+};
+
+const toChartTime = (time: number): UTCTimestamp =>
+  Math.floor(time > 10_000_000_000 ? time / 1000 : time) as UTCTimestamp;
 
 export function PriceChart() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -93,6 +108,7 @@ export function PriceChart() {
   const [error, setError] = useState<string>();
   const [indicatorFlags, setIndicatorFlags] = useState<IndicatorFlags>(defaultIndicatorFlags);
   const [zoneGeometry, setZoneGeometry] = useState<ZoneGeometry[]>([]);
+  const [fibLabelGeometry, setFibLabelGeometry] = useState<FibonacciLabelGeometry[]>([]);
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
   const selected = useTerminalStore((state) => state.selected);
   const signals = useTerminalStore((state) => state.signals);
@@ -124,6 +140,7 @@ export function PriceChart() {
   }, [candles, indicatorFlags.orderBlocks, indicatorFlags.fvg]);
 
   const rsiData = useMemo(() => calculateRsiSeries(candles, 14), [candles]);
+  const fibonacciLevels = useMemo(() => calculateFibonacciLevels(candles), [candles]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -220,7 +237,7 @@ export function PriceChart() {
     if (!candleSeriesRef.current || !volumeSeriesRef.current) return;
     candleSeriesRef.current.setData(
       candles.map((candle) => ({
-        time: candle.time as UTCTimestamp,
+        time: toChartTime(candle.time),
         open: candle.open,
         high: candle.high,
         low: candle.low,
@@ -229,7 +246,7 @@ export function PriceChart() {
     );
     volumeSeriesRef.current.setData(
       candles.map((candle) => ({
-        time: candle.time as UTCTimestamp,
+        time: toChartTime(candle.time),
         value: candle.volume,
         color: candle.close >= candle.open ? "rgba(36,199,139,.28)" : "rgba(240,82,82,.28)"
       }))
@@ -292,7 +309,7 @@ export function PriceChart() {
       });
       series[definition.key] = target;
       target.setData(definition.data.map((point) => ({
-        time: point.time as UTCTimestamp,
+        time: toChartTime(point.time),
         value: point.value
       })));
     }
@@ -304,19 +321,68 @@ export function PriceChart() {
     for (const line of fibPriceLinesRef.current) series.removePriceLine(line);
     fibPriceLinesRef.current = [];
     if (!indicatorFlags.fibonacci) return;
-    const levels = calculateFibonacciLevels(candles);
-    fibPriceLinesRef.current = levels.map((level) => {
+    fibPriceLinesRef.current = fibonacciLevels.map((level) => {
       const isGoldenPocket = level.ratio === 0.618;
       return series.createPriceLine({
         price: level.price,
-        color: isGoldenPocket ? "#f59e0b" : "rgba(148,163,184,.62)",
+        color: isGoldenPocket ? "#f59e0b" : "rgba(148,163,184,.42)",
         lineWidth: isGoldenPocket ? 2 : 1,
-        lineStyle: isGoldenPocket ? LineStyle.Solid : LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `${formatRatio(level.ratio)} · ${formatPrice(level.price)}`
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false
       });
     });
-  }, [candles, indicatorFlags.fibonacci]);
+  }, [fibonacciLevels, indicatorFlags.fibonacci]);
+
+  useEffect(() => {
+    if (!indicatorFlags.fibonacci) {
+      setFibLabelGeometry([]);
+      return;
+    }
+    const chart = chartRef.current;
+    const series = candleSeriesRef.current;
+    if (!chart || !series) return;
+    let frame = 0;
+    const computeLabels = () => {
+      frame = 0;
+      const plotWidth = Math.max(1, chart.timeScale().width());
+      const height = Math.max(1, containerRef.current?.clientHeight ?? chartSize.height);
+      const labelWidth = 84;
+      const x = Math.max(0, plotWidth - labelWidth);
+      const positioned = fibonacciLevels
+        .map((level) => {
+          const y = series.priceToCoordinate(level.price);
+          return y === null
+            ? undefined
+            : {
+                id: `fib-label-${level.ratio}`,
+                y: Number(y),
+                text: `${formatRatio(level.ratio)} · ${formatPrice(level.price)}`,
+                color: level.ratio === 0.618 ? "#fbbf24" : "rgba(203,213,225,.78)"
+              };
+        })
+        .filter((label): label is NonNullable<typeof label> => Boolean(label))
+        .sort((left, right) => left.y - right.y);
+
+      for (let index = 1; index < positioned.length; index += 1) {
+        positioned[index].y = Math.max(positioned[index].y, positioned[index - 1].y + 17);
+      }
+      const overflow = positioned.at(-1)?.y ?? 0;
+      if (overflow + 12 > height) {
+        const shift = overflow + 12 - height;
+        for (const label of positioned) label.y -= shift;
+      }
+      setFibLabelGeometry(positioned.map((label) => ({ ...label, x })));
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(computeLabels);
+    };
+    computeLabels();
+    chart.timeScale().subscribeVisibleTimeRangeChange(schedule);
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(schedule);
+    };
+  }, [fibonacciLevels, indicatorFlags.fibonacci, chartSize]);
 
   useEffect(() => {
     const series = candleSeriesRef.current;
@@ -354,8 +420,8 @@ export function PriceChart() {
       const height = Math.max(1, containerRef.current?.clientHeight ?? chartSize.height);
       const geometry: ZoneGeometry[] = [];
       for (const zone of marketZones) {
-        const start = chart.timeScale().timeToCoordinate(zone.startTime as UTCTimestamp);
-        const end = chart.timeScale().timeToCoordinate(zone.endTime as UTCTimestamp);
+        const start = chart.timeScale().timeToCoordinate(toChartTime(zone.startTime));
+        const end = chart.timeScale().timeToCoordinate(toChartTime(zone.endTime));
         const high = series.priceToCoordinate(zone.high);
         const low = series.priceToCoordinate(zone.low);
         if (start === null || high === null || low === null) continue;
@@ -455,7 +521,7 @@ export function PriceChart() {
     const series = rsiSeriesRef.current;
     if (!series) return;
     series.setData(rsiData.map((point) => ({
-      time: point.time as UTCTimestamp,
+      time: toChartTime(point.time),
       value: point.value
     })));
     rsiChartRef.current?.timeScale().fitContent();
@@ -576,8 +642,8 @@ export function PriceChart() {
       </div>
 
       <div className="relative min-h-[300px] flex-1">
-        <div ref={containerRef} className="absolute inset-0" />
-        <div className="pointer-events-none absolute inset-0">
+        <div ref={containerRef} className="absolute inset-0 z-0" />
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           <svg
             width="100%"
             height="100%"
@@ -587,10 +653,17 @@ export function PriceChart() {
           >
             {zoneGeometry.map((zone) => {
               const isBullish = zone.kind === "bullish";
-              const fill = isBullish
-                ? zone.source === "order_block" ? "rgba(36,199,139,.13)" : "rgba(36,199,139,.08)"
-                : zone.source === "order_block" ? "rgba(240,82,82,.13)" : "rgba(240,82,82,.08)";
-              const stroke = isBullish ? "rgba(36,199,139,.55)" : "rgba(240,82,82,.55)";
+              const isFvg = zone.source === "fvg";
+              const fill = isFvg
+                ? "rgba(245,158,11,.20)"
+                : isBullish
+                  ? "rgba(34,197,94,.25)"
+                  : "rgba(239,68,68,.25)";
+              const stroke = isFvg
+                ? "rgb(245,158,11)"
+                : isBullish
+                  ? "rgb(34,197,94)"
+                  : "rgb(239,68,68)";
               return (
                 <g key={zone.id}>
                   <rect
@@ -607,7 +680,7 @@ export function PriceChart() {
                     <text
                       x={zone.x + 6}
                       y={zone.y + 12}
-                      fill={isBullish ? "#24c78b" : "#f05252"}
+                      fill={isFvg ? "#f59e0b" : isBullish ? "#24c78b" : "#f05252"}
                       fontSize="9"
                       fontFamily="Inter, sans-serif"
                       fontWeight="600"
@@ -618,6 +691,30 @@ export function PriceChart() {
                 </g>
               );
             })}
+            {fibLabelGeometry.map((label) => (
+              <g key={label.id}>
+                <rect
+                  x={label.x}
+                  y={label.y - 10}
+                  width={84}
+                  height={18}
+                  rx={4}
+                  fill="rgba(15,23,42,.82)"
+                  stroke={label.color}
+                  strokeOpacity=".42"
+                />
+                <text
+                  x={label.x + 6}
+                  y={label.y + 3}
+                  fill={label.color}
+                  fontSize="10"
+                  fontFamily="Inter, sans-serif"
+                  fontWeight="500"
+                >
+                  {label.text}
+                </text>
+              </g>
+            ))}
           </svg>
         </div>
         {loading ? (

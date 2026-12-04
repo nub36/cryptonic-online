@@ -110,64 +110,88 @@ function trueRanges(candles: readonly Candle[]): number[] {
   });
 }
 
-function recentImpulseThreshold(candles: readonly Candle[]): number {
-  const ranges = trueRanges(candles).slice(-14);
-  const atr = average(ranges);
-  const bodies = candles.slice(-20).map((candle) => Math.abs(candle.close - candle.open));
-  return Math.max(atr * 0.85, average(bodies) * 1.2);
+function resolveZoneEnd(
+  candles: readonly Candle[],
+  startIndex: number,
+  kind: MarketZoneKind,
+  low: number,
+  high: number
+): number {
+  const lastTime = candles.at(-1)!.time;
+  for (let index = Math.max(0, startIndex); index < candles.length; index += 1) {
+    const candle = candles[index];
+    const invalidated = kind === "bullish" ? candle.close < low : candle.close > high;
+    const mitigated = kind === "bullish"
+      ? candle.low <= high && candle.close >= high
+      : candle.high >= low && candle.close <= low;
+    if (invalidated || mitigated) return candle.time;
+  }
+  return lastTime;
 }
 
 export function findOrderBlocks(
   candles: readonly Candle[],
-  lookback = 5,
+  lookback = 3,
   maxBlocks = 8
 ): MarketZone[] {
   if (candles.length < lookback + 5) return [];
-  const threshold = recentImpulseThreshold(candles);
   const blocksByCandle = new Map<number, MarketZone>();
-  const lastTime = candles.at(-1)!.time;
 
-  for (let index = lookback; index < candles.length; index += 1) {
-    const breakout = candles[index];
-    const body = Math.abs(breakout.close - breakout.open);
-    if (body < threshold) continue;
-    const previous = candles.slice(index - lookback, index);
-    const previousHigh = Math.max(...previous.map((candle) => candle.high));
-    const previousLow = Math.min(...previous.map((candle) => candle.low));
-    const bullishBreakout = breakout.close > previousHigh && breakout.close > breakout.open;
-    const bearishBreakout = breakout.close < previousLow && breakout.close < breakout.open;
-    if (!bullishBreakout && !bearishBreakout) continue;
+  for (let endIndex = lookback + 1; endIndex < candles.length; endIndex += 1) {
+    for (const movementLength of [2, 3]) {
+      const movementStart = endIndex - movementLength + 1;
+      if (movementStart < lookback) continue;
+      const movement = candles.slice(movementStart, endIndex + 1);
+      const movementPercent =
+        movement[0].open > 0
+          ? ((movement.at(-1)!.close - movement[0].open) / movement[0].open) * 100
+          : 0;
+      const bullishCandles = movement.filter((candle) => candle.close > candle.open).length;
+      const bearishCandles = movement.filter((candle) => candle.close < candle.open).length;
+      const requiredDirectionalCandles = Math.ceil(movement.length * 0.6);
+      const bullishBreakout = movementPercent >= 0.35 &&
+        bullishCandles >= requiredDirectionalCandles;
+      const bearishBreakout = movementPercent <= -0.35 &&
+        bearishCandles >= requiredDirectionalCandles;
+      if (!bullishBreakout && !bearishBreakout) continue;
 
-    for (let candidateIndex = index - 1; candidateIndex >= Math.max(0, index - 7); candidateIndex -= 1) {
-      const candidate = candles[candidateIndex];
-      const candidateIsBearish = candidate.close < candidate.open;
-      const candidateIsBullish = candidate.close > candidate.open;
-      const isOpposite = bullishBreakout ? candidateIsBearish : candidateIsBullish;
-      if (!isOpposite || blocksByCandle.has(candidateIndex)) continue;
+      for (
+        let candidateIndex = movementStart - 1;
+        candidateIndex >= Math.max(0, movementStart - 7);
+        candidateIndex -= 1
+      ) {
+        const candidate = candles[candidateIndex];
+        const candidateIsBearish = candidate.close < candidate.open;
+        const candidateIsBullish = candidate.close > candidate.open;
+        const isOpposite = bullishBreakout ? candidateIsBearish : candidateIsBullish;
+        if (!isOpposite || blocksByCandle.has(candidateIndex)) continue;
 
-      const kind: MarketZoneKind = bullishBreakout ? "bullish" : "bearish";
-      const low = bullishBreakout ? candidate.low : Math.min(candidate.open, candidate.close);
-      const high = bullishBreakout ? Math.max(candidate.open, candidate.close) : candidate.high;
-      blocksByCandle.set(candidateIndex, {
-        id: `ob-${candidate.time}-${kind}`,
-        source: "order_block",
-        kind,
-        label: bullishBreakout ? "BULL OB" : "BEAR OB",
-        startTime: candidate.time,
-        endTime: lastTime,
-        low,
-        high
-      });
-      break;
+        const kind: MarketZoneKind = bullishBreakout ? "bullish" : "bearish";
+        const low = bullishBreakout ? candidate.low : Math.min(candidate.open, candidate.close);
+        const high = bullishBreakout ? Math.max(candidate.open, candidate.close) : candidate.high;
+        blocksByCandle.set(candidateIndex, {
+          id: `ob-${candidate.time}-${kind}`,
+          source: "order_block",
+          kind,
+          label: bullishBreakout ? "BULL OB" : "BEAR OB",
+          startTime: candidate.time,
+          endTime: resolveZoneEnd(candles, endIndex + 1, kind, low, high),
+          low,
+          high
+        });
+        break;
+      }
+      if (blocksByCandle.has(movementStart - 1)) break;
     }
   }
 
-  return [...blocksByCandle.values()].sort((left, right) => left.startTime - right.startTime).slice(-maxBlocks);
+  return [...blocksByCandle.values()]
+    .sort((left, right) => left.startTime - right.startTime)
+    .slice(-maxBlocks);
 }
 
 export function findFairValueGaps(candles: readonly Candle[], maxZones = 10): MarketZone[] {
   if (candles.length < 3) return [];
-  const lastTime = candles.at(-1)!.time;
   const zones: MarketZone[] = [];
 
   for (let index = 2; index < candles.length; index += 1) {
@@ -187,7 +211,7 @@ export function findFairValueGaps(candles: readonly Candle[], maxZones = 10): Ma
       kind,
       label: bullishGap ? "BULL FVG" : "BEAR FVG",
       startTime: first.time,
-      endTime: lastTime,
+      endTime: resolveZoneEnd(candles, index + 1, kind, low, high),
       low,
       high
     });
