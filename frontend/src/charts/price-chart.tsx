@@ -6,6 +6,7 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type Logical,
   type SeriesMarker,
   type UTCTimestamp
 } from "lightweight-charts";
@@ -36,15 +37,11 @@ type IndicatorKey =
 
 type IndicatorFlags = Record<IndicatorKey, boolean>;
 
-type ZoneGeometry = {
-  id: string;
-  source: MarketZone["source"];
-  kind: MarketZone["kind"];
-  label: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+type ZoneRenderModel = {
+  zone: MarketZone;
+  startIndex: number;
+  endIndex: number;
+  active: boolean;
 };
 
 type FibonacciLabelGeometry = {
@@ -103,11 +100,12 @@ export function PriceChart() {
   const fibPriceLinesRef = useRef<IPriceLine[]>([]);
   const signalPriceLinesRef = useRef<IPriceLine[]>([]);
   const rsiPriceLinesRef = useRef<IPriceLine[]>([]);
+  const zoneOverlayRef = useRef<SVGSVGElement>(null);
+  const zoneElementRefs = useRef(new Map<string, SVGGElement>());
   const [candles, setCandles] = useState<Candle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [indicatorFlags, setIndicatorFlags] = useState<IndicatorFlags>(defaultIndicatorFlags);
-  const [zoneGeometry, setZoneGeometry] = useState<ZoneGeometry[]>([]);
   const [fibLabelGeometry, setFibLabelGeometry] = useState<FibonacciLabelGeometry[]>([]);
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
   const selected = useTerminalStore((state) => state.selected);
@@ -139,8 +137,24 @@ export function PriceChart() {
     return zones;
   }, [candles, indicatorFlags.orderBlocks, indicatorFlags.fvg]);
 
+  const zoneRenderModels = useMemo<ZoneRenderModel[]>(() => {
+    const candleIndexByTime = new Map(candles.map((candle, index) => [candle.time, index]));
+    const lastTime = candles.at(-1)?.time ?? Number.POSITIVE_INFINITY;
+    return marketZones.map((zone) => ({
+      zone,
+      startIndex: candleIndexByTime.get(zone.startTime) ?? 0,
+      endIndex: candleIndexByTime.get(zone.endTime) ?? Math.max(0, candles.length - 1),
+      active: zone.endTime >= lastTime
+    }));
+  }, [candles, marketZones]);
+
   const rsiData = useMemo(() => calculateRsiSeries(candles, 14), [candles]);
   const fibonacciLevels = useMemo(() => calculateFibonacciLevels(candles), [candles]);
+
+  const setZoneElement = (id: string, element: SVGGElement | null) => {
+    if (element) zoneElementRefs.current.set(id, element);
+    else zoneElementRefs.current.delete(id);
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -412,46 +426,85 @@ export function PriceChart() {
   useEffect(() => {
     const chart = chartRef.current;
     const series = candleSeriesRef.current;
-    if (!chart || !series) return;
+    const overlay = zoneOverlayRef.current;
+    if (!chart || !series || !overlay) return;
     let frame = 0;
-    const computeGeometry = () => {
+    const computeZonePositions = () => {
       frame = 0;
-      const width = Math.max(1, containerRef.current?.clientWidth ?? chartSize.width);
-      const height = Math.max(1, containerRef.current?.clientHeight ?? chartSize.height);
-      const geometry: ZoneGeometry[] = [];
-      for (const zone of marketZones) {
-        const start = chart.timeScale().timeToCoordinate(toChartTime(zone.startTime));
-        const end = chart.timeScale().timeToCoordinate(toChartTime(zone.endTime));
-        const high = series.priceToCoordinate(zone.high);
-        const low = series.priceToCoordinate(zone.low);
-        if (start === null || high === null || low === null) continue;
+      const pane = chart.paneSize();
+      const width = Math.max(1, pane.width);
+      const height = Math.max(1, pane.height);
+      overlay.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      overlay.style.width = `${width}px`;
+      overlay.style.height = `${height}px`;
+
+      const timeScale = chart.timeScale();
+      for (const model of zoneRenderModels) {
+        const group = zoneElementRefs.current.get(model.zone.id);
+        const rectangle = group?.querySelector<SVGRectElement>("[data-zone-rect]");
+        const label = group?.querySelector<SVGTextElement>("[data-zone-label]");
+        if (!group || !rectangle || !label) continue;
+
+        const directStart = timeScale.timeToCoordinate(toChartTime(model.zone.startTime));
+        const logicalStart = timeScale.logicalToCoordinate(model.startIndex as Logical);
+        const directEnd = timeScale.timeToCoordinate(toChartTime(model.zone.endTime));
+        const logicalEnd = timeScale.logicalToCoordinate(model.endIndex as Logical);
+        const high = series.priceToCoordinate(model.zone.high);
+        const low = series.priceToCoordinate(model.zone.low);
+
+        let start: number | null = directStart === null
+          ? logicalStart === null ? null : Number(logicalStart)
+          : Number(directStart);
+        let end: number | null = directEnd === null
+          ? logicalEnd === null ? null : Number(logicalEnd)
+          : Number(directEnd);
+        const endIsVisibleRight = model.active || (end !== null && Number(end) > 0);
+        if (start === null && endIsVisibleRight) start = 0;
+        if (end === null && model.active) end = width;
+
+        if (start === null || end === null || high === null || low === null) {
+          group.setAttribute("visibility", "hidden");
+          continue;
+        }
+
         const left = Math.max(0, Math.min(width, Number(start)));
-        const right = end === null ? width : Math.max(left + 1, Math.min(width, Number(end)));
+        const right = Math.max(0, Math.min(width, Number(end)));
         const top = Math.max(0, Math.min(height, Number(high)));
-        const bottom = Math.max(top + 1, Math.min(height, Number(low)));
-        geometry.push({
-          id: zone.id,
-          source: zone.source,
-          kind: zone.kind,
-          label: zone.label,
-          x: left,
-          y: top,
-          width: Math.max(1, right - left),
-          height: Math.max(1, bottom - top)
-        });
+        const bottom = Math.max(0, Math.min(height, Number(low)));
+        const visible = right > 0 && left < width && bottom > 0 && top < height;
+        if (!visible) {
+          group.setAttribute("visibility", "hidden");
+          continue;
+        }
+
+        rectangle.setAttribute("x", left.toFixed(2));
+        rectangle.setAttribute("y", top.toFixed(2));
+        rectangle.setAttribute("width", Math.max(1, right - left).toFixed(2));
+        rectangle.setAttribute("height", Math.max(1, bottom - top).toFixed(2));
+        label.setAttribute("x", (left + 6).toFixed(2));
+        label.setAttribute("y", (top + 12).toFixed(2));
+        label.setAttribute(
+          "visibility",
+          right - left > 72 && bottom - top > 14 ? "visible" : "hidden"
+        );
+        group.setAttribute("visibility", "visible");
       }
-      setZoneGeometry(geometry);
     };
     const schedule = () => {
-      if (frame === 0) frame = requestAnimationFrame(computeGeometry);
+      if (frame === 0) frame = requestAnimationFrame(computeZonePositions);
     };
-    computeGeometry();
-    chart.timeScale().subscribeVisibleTimeRangeChange(schedule);
+    computeZonePositions();
+    const timeScale = chart.timeScale();
+    timeScale.subscribeVisibleLogicalRangeChange(schedule);
+    timeScale.subscribeVisibleTimeRangeChange(schedule);
+    timeScale.subscribeSizeChange(schedule);
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
-      chart.timeScale().unsubscribeVisibleTimeRangeChange(schedule);
+      timeScale.unsubscribeVisibleLogicalRangeChange(schedule);
+      timeScale.unsubscribeVisibleTimeRangeChange(schedule);
+      timeScale.unsubscribeSizeChange(schedule);
     };
-  }, [marketZones, chartSize]);
+  }, [zoneRenderModels, chartSize]);
 
   useEffect(() => {
     if (!indicatorFlags.rsi) {
@@ -641,17 +694,14 @@ export function PriceChart() {
         </div>
       </div>
 
-      <div className="relative min-h-[300px] flex-1">
+      <div className="relative min-h-[300px] flex-1 overflow-hidden">
         <div ref={containerRef} className="absolute inset-0 z-0" />
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           <svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${Math.max(1, chartSize.width)} ${Math.max(1, chartSize.height)}`}
-            preserveAspectRatio="none"
+            ref={zoneOverlayRef}
             aria-hidden="true"
           >
-            {zoneGeometry.map((zone) => {
+            {zoneRenderModels.map(({ zone }) => {
               const isBullish = zone.kind === "bullish";
               const isFvg = zone.source === "fvg";
               const fill = isFvg
@@ -665,29 +715,34 @@ export function PriceChart() {
                   ? "rgb(34,197,94)"
                   : "rgb(239,68,68)";
               return (
-                <g key={zone.id}>
+                <g
+                  key={zone.id}
+                  ref={(element) => setZoneElement(zone.id, element)}
+                  visibility="hidden"
+                >
                   <rect
-                    x={zone.x}
-                    y={zone.y}
-                    width={zone.width}
-                    height={zone.height}
+                    data-zone-rect
+                    x="0"
+                    y="0"
+                    width="0"
+                    height="0"
                     fill={fill}
                     stroke={stroke}
                     strokeWidth="1"
                     strokeDasharray={zone.source === "fvg" ? "4 3" : "0"}
                   />
-                  {zone.width > 72 && zone.height > 14 ? (
-                    <text
-                      x={zone.x + 6}
-                      y={zone.y + 12}
-                      fill={isFvg ? "#f59e0b" : isBullish ? "#24c78b" : "#f05252"}
-                      fontSize="9"
-                      fontFamily="Inter, sans-serif"
-                      fontWeight="600"
-                    >
-                      {zone.label}
-                    </text>
-                  ) : null}
+                  <text
+                    data-zone-label
+                    x="0"
+                    y="0"
+                    visibility="hidden"
+                    fill={isFvg ? "#f59e0b" : isBullish ? "#24c78b" : "#f05252"}
+                    fontSize="9"
+                    fontFamily="Inter, sans-serif"
+                    fontWeight="600"
+                  >
+                    {zone.label}
+                  </text>
                 </g>
               );
             })}
