@@ -104,7 +104,8 @@ export function SignalsFeed({
             { value: "all", label: "Все стратегии" },
             { value: "smc_sniper", label: strategyPresentation.smc_sniper.label },
             { value: "bollinger_breakout", label: strategyPresentation.bollinger_breakout.label },
-            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label }
+            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label },
+            { value: "min_max_liquidity_ob", label: strategyPresentation.min_max_liquidity_ob.label }
           ]}
           onChange={(value) => setFilters({ signalStrategy: value })}
         />
@@ -134,6 +135,7 @@ export function SignalsFeed({
           >
             <option value="all">Любой статус</option>
             <option value="active">Активен</option>
+            <option value="breakeven_protected">BREAKEVEN_PROTECTED</option>
             <option value="tp1_hit">TP1</option>
             <option value="tp2_hit">TP2</option>
             <option value="sl_hit">Stop Loss</option>

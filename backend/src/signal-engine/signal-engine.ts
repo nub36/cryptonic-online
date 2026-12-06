@@ -22,6 +22,11 @@ import {
   calculateRsi,
   calculateWickRatio
 } from "./indicators.js";
+import {
+  analyzeMinMaxLiquidityOb,
+  type MinMaxAnalysisInput,
+  type MinMaxEvaluation
+} from "./min-max-liquidity-ob.js";
 
 type StrategyDirection = "long" | "short";
 
@@ -90,7 +95,8 @@ const modeRules = {
 const strategyLabels: Record<SignalStrategy, string> = {
   smc_sniper: "SMC Sniper",
   bollinger_breakout: "Bollinger Breakout",
-  liquidation_reversal: "Liquidation Reversal"
+  liquidation_reversal: "Liquidation Reversal",
+  min_max_liquidity_ob: "Min/Max Liquidity & OB Buffer"
 };
 
 const clamp = (value: number, minimum: number, maximum: number): number =>
@@ -276,9 +282,10 @@ export class SignalEngine {
     symbol: string,
     timeframe: Timeframe,
     candles: Candle[],
-    context?: SignalContext
+    context?: SignalContext,
+    minMaxAnalysis?: MinMaxAnalysisInput
   ): TradingSignal | undefined {
-    const candidate = this.findCandidate(exchange, symbol, timeframe, candles, context);
+    const candidate = this.findCandidate(exchange, symbol, timeframe, candles, context, minMaxAnalysis);
     return candidate ? this.emitCandidate(candidate) : undefined;
   }
 
@@ -320,7 +327,8 @@ export class SignalEngine {
     symbol: string,
     timeframe: Timeframe,
     candles: Candle[],
-    context?: SignalContext
+    context?: SignalContext,
+    minMaxAnalysis?: MinMaxAnalysisInput
   ): SignalCandidate | undefined {
     const rules = modeRules[this.settings.mode];
     if (!isSupportedTimeframe(rules.timeframes, timeframe) || candles.length < 41) return undefined;
@@ -333,7 +341,8 @@ export class SignalEngine {
     const candidates = [
       this.findSmcSniperCandidate(exchange, symbol, timeframe, candles, signalContext),
       this.findBollingerBreakoutCandidate(exchange, symbol, timeframe, candles, signalContext),
-      this.findLiquidationReversalCandidate(exchange, symbol, timeframe, candles, signalContext)
+      this.findLiquidationReversalCandidate(exchange, symbol, timeframe, candles, signalContext),
+      this.findMinMaxLiquidityCandidate(exchange, symbol, minMaxAnalysis, signalContext)
     ].filter(
       (candidate): candidate is SignalCandidate =>
         candidate !== undefined &&
@@ -432,6 +441,78 @@ export class SignalEngine {
         confirmationWickRatio: round(setup.confirmationWickRatio, 4),
         positionManagement: "close_50_percent_at_tp1",
         liquidationSynergy: liquidationVolume60s >= 30_000
+      }
+    });
+  }
+
+  private findMinMaxLiquidityCandidate(
+    exchange: ExchangeName,
+    symbol: string,
+    analysis: MinMaxAnalysisInput | undefined,
+    context: SignalContext
+  ): SignalCandidate | undefined {
+    if (!analysis) return undefined;
+    const evaluation: MinMaxEvaluation = analyzeMinMaxLiquidityOb({
+      ...analysis,
+      liquidationVolume60s: context.liquidationVolume60s,
+      consecutiveStops: context.consecutiveStops
+    });
+    const trade = evaluation.trade;
+    const setup = evaluation.setup;
+    if (!trade || !setup) return undefined;
+    const executionCandle = analysis.executionCandles.at(-1)!;
+    const rvol = calculateCurrentVolumeRatio([...analysis.executionCandles], 20);
+    const candleBodyRatio = calculateCandleBodyRatio(executionCandle);
+    const liquidationVolume60s = trade.direction === "long"
+      ? context.liquidationVolume60s.short
+      : context.liquidationVolume60s.long;
+    const confidence = Math.min(
+      99,
+      Math.round(
+        68 +
+        (setup.grade === "A++ Prime" ? 16 : setup.grade === "A+" ? 10 : 5) +
+        (setup.swept ? 6 : 0) +
+        (setup.choch ? 6 : 0) +
+        Math.min(8, trade.riskReward / 2)
+      )
+    );
+    return this.buildCandidate({
+      exchange,
+      symbol,
+      timeframe: "15m",
+      mode: "swing",
+      type: trade.direction === "long" ? "pump" : "dump",
+      direction: trade.direction === "long" ? "pump" : "dump",
+      detectorType: "volume_price",
+      strategy: "min_max_liquidity_ob",
+      confidence,
+      entryPrice: trade.entryPrice,
+      stopLoss: trade.stopLoss,
+      tp1: trade.tp1,
+      tp2: trade.tp2,
+      tp3: trade.tp3,
+      atr: analysis.rangeCandles.length > 1 ? calculateAtr([...analysis.rangeCandles], 14) : trade.bufferDelta,
+      rvol,
+      candleBodyRatio,
+      btcTrend: context.btcTrend,
+      liquidationVolume60s,
+      priceChangePercent: ((executionCandle.close - executionCandle.open) / executionCandle.open) * 100,
+      metadata: {
+        strategyLabel: strategyLabels.min_max_liquidity_ob,
+        fsmState: evaluation.state,
+        setup: evaluation.setup,
+        grade: setup.grade,
+        zone: evaluation.zone,
+        previousDay: evaluation.previousDay,
+        bufferDelta: trade.bufferDelta,
+        beOffsetDelta: trade.beOffsetDelta,
+        breakevenStop: trade.breakevenStop,
+        targetAllocation: trade.targetAllocation,
+        riskReward: trade.riskReward,
+        equalLiquidity: evaluation.equalLiquidity,
+        orderBlocks: evaluation.orderBlocks,
+        fairValueGaps: evaluation.fairValueGaps,
+        liquidationSynergy: liquidationVolume60s >= 20_000
       }
     });
   }
@@ -640,15 +721,18 @@ export class SignalEngine {
     stopLoss: number;
     tp1: number;
     tp2: number;
+    tp3?: number;
     atr: number;
     rvol: number;
     candleBodyRatio: number;
     btcTrend: BtcTrend;
     liquidationVolume60s: number;
     priceChangePercent: number;
+    mode?: TradingMode;
     metadata: Record<string, unknown>;
   }): SignalCandidate {
     const now = Date.now();
+    const mode = input.mode ?? this.settings.mode;
     const liquidationVolume60s = round(input.liquidationVolume60s, 2);
     const priority: SignalPriority =
       liquidationVolume60s >= 100_000
@@ -660,7 +744,7 @@ export class SignalEngine {
       exchange: input.exchange,
       symbol: input.symbol,
       timeframe: input.timeframe,
-      mode: this.settings.mode,
+      mode,
       direction: input.direction,
       type: input.type,
       detectorType: input.detectorType,
@@ -671,7 +755,7 @@ export class SignalEngine {
       stopLoss: round(input.stopLoss, 8),
       tp1: round(input.tp1, 8),
       tp2: round(input.tp2, 8),
-      tp3: round(input.tp2, 8),
+      tp3: round(input.tp3 ?? input.tp2, 8),
       atr: round(input.atr, 8),
       rvol: round(input.rvol, 3),
       volumeRatio: round(input.rvol, 3),
@@ -681,7 +765,7 @@ export class SignalEngine {
       maePercent: 0,
       mfePercent: 0,
       durationMinutes: 0,
-      expiresAt: now + modeRules[this.settings.mode].holdMinutes * 60_000,
+      expiresAt: now + modeRules[mode].holdMinutes * 60_000,
       priceChangePercent: round(input.priceChangePercent, 4),
       metadata: {
         ...input.metadata,

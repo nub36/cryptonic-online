@@ -4,9 +4,14 @@ export type TradingMode = "scalp" | "swing";
 export type SignalDirection = "pump" | "dump" | "liquidation_rebound";
 export type SignalType = "pump" | "dump";
 export type DetectorType = "volume_price" | "liquidation_cascade";
-export type SignalStrategy = "smc_sniper" | "bollinger_breakout" | "liquidation_reversal";
+export type SignalStrategy =
+  | "smc_sniper"
+  | "bollinger_breakout"
+  | "liquidation_reversal"
+  | "min_max_liquidity_ob";
 export type SignalStatus =
   | "active"
+  | "breakeven_protected"
   | "tp1_hit"
   | "tp2_hit"
   | "sl_hit"
@@ -160,6 +165,7 @@ export interface SignalContext {
     long: number;
     short: number;
   };
+  consecutiveStops?: number;
 }
 
 export interface SignalExportFilters {

@@ -13,6 +13,7 @@ import type {
   TradingSignal
 } from "../types.js";
 import { calculateAtr, calculateEma } from "../signal-engine/indicators.js";
+import type { MinMaxAnalysisInput } from "../signal-engine/min-max-liquidity-ob.js";
 import { PumpDumpClassifier } from "./pump-dump-classifier.js";
 import { buildSymbolCandidates, normalizeCandles } from "./symbol-resolver.js";
 import { createLogger, sleep } from "../utils.js";
@@ -137,13 +138,31 @@ export class MarketDataService {
       const hitTp3 = isLong ? price >= signal.tp3 : price <= signal.tp3;
       const hitTp2 = isLong ? price >= signal.tp2 : price <= signal.tp2;
       const hitTp1 = isLong ? price >= signal.tp1 : price <= signal.tp1;
+      const riskDistance = Math.abs(signal.entryPrice - signal.stopLoss);
+      const rMultiple = riskDistance > 0 ? favorableMove / riskDistance : 0;
+      const metadataBreakevenStop = signal.metadata.breakevenStop;
+      const breakevenStop = typeof metadataBreakevenStop === "number"
+        ? metadataBreakevenStop
+        : signal.entryPrice + (isLong ? 1 : -1) * Math.max(signal.atr * 0.05, signal.entryPrice * 0.0001);
+      const shouldProtectBreakeven =
+        signal.strategy === "min_max_liquidity_ob" &&
+        (hitTp1 || rMultiple >= 1) &&
+        signal.status !== "breakeven_protected";
 
       let status = signal.status;
       let tpHit = signal.tpHit;
+      let stopLoss = signal.stopLoss;
       if (signal.status === "active" && signal.expiresAt > 0 && now > signal.expiresAt) {
         status = "expired";
-      } else if (signal.status === "active" && hitStop) {
+      } else if (
+        (signal.status === "active" || signal.status === "breakeven_protected") &&
+        hitStop
+      ) {
         status = "sl_hit";
+      } else if (shouldProtectBreakeven) {
+        status = "breakeven_protected";
+        stopLoss = breakevenStop;
+        if (hitTp1) tpHit = 1;
       } else if (hitTp2) {
         status = "tp2_hit";
         tpHit = hitTp3 ? 3 : 2;
@@ -155,6 +174,7 @@ export class MarketDataService {
       const changed =
         status !== signal.status ||
         tpHit !== signal.tpHit ||
+        stopLoss !== signal.stopLoss ||
         maePercent !== signal.maePercent ||
         mfePercent !== signal.mfePercent ||
         durationMinutes !== signal.durationMinutes;
@@ -163,6 +183,7 @@ export class MarketDataService {
       this.database.updateSignalLifecycle(signal.id, {
         status,
         tpHit,
+        stopLoss,
         maePercent,
         mfePercent,
         durationMinutes
@@ -174,6 +195,7 @@ export class MarketDataService {
             ...signal,
             status,
             tpHit,
+            stopLoss,
             maePercent,
             mfePercent,
             durationMinutes
@@ -280,6 +302,28 @@ export class MarketDataService {
               );
               if (candles.length > 0) {
                 this.updateSignalStatuses(candles.at(-1)!.close, snapshot.symbol);
+                let minMaxAnalysis: MinMaxAnalysisInput | undefined;
+                if (timeframe === "5m") {
+                  const rangeCandles = await this.exchangeManager.getCandles(
+                    snapshot.exchange,
+                    snapshot.symbol,
+                    "15m",
+                    60
+                  );
+                  if (rangeCandles.length >= 20) {
+                    minMaxAnalysis = { rangeCandles, executionCandles: candles };
+                  }
+                } else if (timeframe === "15m") {
+                  const executionCandles = await this.exchangeManager.getCandles(
+                    snapshot.exchange,
+                    snapshot.symbol,
+                    "5m",
+                    60
+                  );
+                  if (executionCandles.length >= 4) {
+                    minMaxAnalysis = { rangeCandles: candles, executionCandles };
+                  }
+                }
                 this.signalEngine.processCandles(
                   snapshot.exchange,
                   snapshot.symbol,
@@ -287,8 +331,10 @@ export class MarketDataService {
                   candles,
                   {
                     ...context,
-                    liquidationVolume60s: this.getLiquidationVolumes(snapshot.symbol)
-                  }
+                    liquidationVolume60s: this.getLiquidationVolumes(snapshot.symbol),
+                    consecutiveStops: this.getConsecutiveStops(snapshot.symbol)
+                  },
+                  minMaxAnalysis
                 );
                 this.classifyMarketEvent(snapshot, candles, timeframe, context);
               }
@@ -344,6 +390,15 @@ export class MarketDataService {
         .filter((record) => record.side === "short")
         .reduce((sum, record) => sum + record.notionalUsdt, 0)
     };
+  }
+
+  private getConsecutiveStops(symbol: string): number {
+    let count = 0;
+    for (const signal of this.database.listSignals({ symbol, limit: 20 })) {
+      if (signal.status === "sl_hit" || signal.status === "closed_sl") count += 1;
+      else break;
+    }
+    return count;
   }
 
   private classifyMarketEvent(

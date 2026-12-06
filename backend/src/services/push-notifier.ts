@@ -30,7 +30,8 @@ export type PushPayload = {
 const strategyLabels: Record<TradingSignal["strategy"], string> = {
   smc_sniper: "🎯 Smart Money",
   bollinger_breakout: "🚀 Пробой Волатильности",
-  liquidation_reversal: "💥 Разворот Ликвидаций"
+  liquidation_reversal: "💥 Разворот Ликвидаций",
+  min_max_liquidity_ob: "🎯 Min/Max Ликвидность"
 };
 
 function formatUsd(value: number): string {
@@ -88,7 +89,7 @@ export function buildSignalPushPayload(
   });
   return {
     title: `${strategyLabels[signal.strategy]}: ${signal.symbol}`,
-    body: `Entry ${formatPrice(signal.entryPrice)} · TP1 ${formatPrice(signal.tp1)} · TP2 ${formatPrice(signal.tp2)} · SL ${formatPrice(signal.stopLoss)}`,
+    body: `Entry ${formatPrice(signal.entryPrice)} · TP1 ${formatPrice(signal.tp1)} · TP2 ${formatPrice(signal.tp2)}${typeof signal.tp3 === "number" && signal.tp3 !== signal.tp2 ? ` · TP3 ${formatPrice(signal.tp3)}` : ""} · SL ${formatPrice(signal.stopLoss)}`,
     icon: `${siteUrl.replace(/\/$/, "")}/icon.svg`,
     badge: `${siteUrl.replace(/\/$/, "")}/badge.svg`,
     tag: `signal-${signal.id}`,

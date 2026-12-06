@@ -15,10 +15,16 @@ const exchanges = ["binance", "kucoin", "gateio", "bingx"] as const;
 const timeframes = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const tradingModes = ["scalp", "swing"] as const;
 const signalTypes = ["pump", "dump"] as const;
-const signalStrategies = ["smc_sniper", "bollinger_breakout", "liquidation_reversal"] as const;
+const signalStrategies = [
+  "smc_sniper",
+  "bollinger_breakout",
+  "liquidation_reversal",
+  "min_max_liquidity_ob"
+] as const;
 const signalDirections = ["pump", "dump", "liquidation_rebound"] as const;
 const signalStatuses = [
   "active",
+  "breakeven_protected",
   "tp1_hit",
   "tp2_hit",
   "sl_hit",

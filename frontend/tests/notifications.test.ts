@@ -33,7 +33,8 @@ describe("notification center data", () => {
   const activeStrategies: ActiveStrategies = {
     smc_sniper: true,
     bollinger_breakout: false,
-    liquidation_reversal: true
+    liquidation_reversal: true,
+    min_max_liquidity_ob: true
   };
 
   it("filters disabled strategies, small liquidations and cleared events", () => {

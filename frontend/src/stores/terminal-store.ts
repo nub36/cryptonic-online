@@ -71,7 +71,8 @@ const defaultFilters: TerminalFilters = {
 const defaultActiveStrategies: ActiveStrategies = {
   smc_sniper: true,
   bollinger_breakout: true,
-  liquidation_reversal: true
+  liquidation_reversal: true,
+  min_max_liquidity_ob: true
 };
 
 const defaultSettings: TerminalSettings = {

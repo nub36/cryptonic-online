@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { TerminalDatabase } from "../src/database/database.js";
 import type { TradingSignal } from "../src/types.js";
@@ -188,6 +189,71 @@ describe("terminal database", () => {
       usdValue: 100_000
     });
     database.close();
+  });
+
+  it("migrates legacy signal constraints and persists Min/Max breakeven protection", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "cryptonic-legacy-signals-"));
+    const databasePath = path.join(directory, "signals.db");
+    try {
+      const legacy = new Database(databasePath);
+      legacy.exec(`
+        CREATE TABLE signals (
+          id TEXT PRIMARY KEY,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          exchange TEXT NOT NULL,
+          symbol TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          type TEXT NOT NULL,
+          confidence REAL NOT NULL,
+          entry_price REAL NOT NULL,
+          stop_loss REAL NOT NULL,
+          tp1 REAL NOT NULL,
+          tp2 REAL NOT NULL,
+          tp3 REAL NOT NULL,
+          atr REAL NOT NULL,
+          volume_ratio REAL NOT NULL,
+          price_change_percent REAL NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          tp_hit INTEGER NOT NULL DEFAULT 0,
+          metadata TEXT NOT NULL DEFAULT '{}',
+          strategy TEXT NOT NULL DEFAULT 'bollinger_breakout'
+            CHECK (strategy IN ('smc_sniper', 'bollinger_breakout', 'liquidation_reversal'))
+        )
+      `);
+      legacy.close();
+
+      const database = new TerminalDatabase(databasePath);
+      const minMax = signal({
+        strategy: "min_max_liquidity_ob",
+        timeframe: "15m",
+        mode: "swing",
+        tp3: 112,
+        metadata: {
+          fsmState: "SETUP_REVERSAL",
+          breakevenStop: 100.2,
+          tradePlan: { direction: "long" }
+        }
+      });
+      database.insertSignal(minMax);
+      database.updateSignalLifecycle(minMax.id, {
+        status: "breakeven_protected",
+        tpHit: 1,
+        stopLoss: 100.2
+      });
+
+      expect(database.getSignal(minMax.id)).toMatchObject({
+        strategy: "min_max_liquidity_ob",
+        status: "breakeven_protected",
+        stopLoss: 100.2,
+        tp3: 112
+      });
+      expect(database.getActiveSignals().map((item) => item.id)).toContain(minMax.id);
+      database.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("keeps the newest 500 liquidations and filters by USD value", () => {

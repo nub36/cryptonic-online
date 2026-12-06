@@ -169,7 +169,8 @@ export function StatsPanel() {
             { value: "all", label: "Все стратегии" },
             { value: "smc_sniper", label: strategyPresentation.smc_sniper.label },
             { value: "bollinger_breakout", label: strategyPresentation.bollinger_breakout.label },
-            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label }
+            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label },
+            { value: "min_max_liquidity_ob", label: strategyPresentation.min_max_liquidity_ob.label }
           ]}
           onChange={setStrategy}
         />

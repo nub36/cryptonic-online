@@ -13,10 +13,17 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "../components-ui/badge";
+import { Button } from "../components-ui/button";
 import { SegmentedControl } from "../components-ui/segmented-control";
 import { apiGet } from "../lib/api";
 import { getPriceScaleFormat, sanitizeCandles } from "../lib/candle-data";
-import { formatPrice } from "../lib/format";
+import { formatPrice, formatUsd } from "../lib/format";
+import {
+  calculatePositionSize,
+  minMaxStateLabel,
+  readMinMaxSignalDetails,
+  type MinMaxSignalDetails
+} from "../lib/min-max";
 import { filterVisibleSignals, strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
 import type { Candle, SignalStrategy, Timeframe } from "../types";
@@ -36,7 +43,8 @@ type IndicatorKey =
   | "rsi"
   | "orderBlocks"
   | "fvg"
-  | "fibonacci";
+  | "fibonacci"
+  | "minMax";
 
 type IndicatorFlags = Record<IndicatorKey, boolean>;
 
@@ -70,7 +78,8 @@ const indicatorOptions: Array<{ key: IndicatorKey; label: string; accent: string
   { key: "rsi", label: "RSI", accent: "#a78bfa" },
   { key: "orderBlocks", label: "Order Blocks", accent: "#34d399" },
   { key: "fvg", label: "FVG (Имбаланс)", accent: "#f59e0b" },
-  { key: "fibonacci", label: "Фибоначчи", accent: "#fbbf24" }
+  { key: "fibonacci", label: "Фибоначчи", accent: "#fbbf24" },
+  { key: "minMax", label: "Min/Max + EQ", accent: "#34d399" }
 ];
 
 const defaultIndicatorFlags: IndicatorFlags = {
@@ -79,13 +88,15 @@ const defaultIndicatorFlags: IndicatorFlags = {
   rsi: true,
   orderBlocks: false,
   fvg: false,
-  fibonacci: false
+  fibonacci: false,
+  minMax: false
 };
 
 const strategyIndicatorFlags: Record<SignalStrategy, Partial<IndicatorFlags>> = {
   smc_sniper: { orderBlocks: true, fvg: true, fibonacci: true },
   bollinger_breakout: { ema: true, bollinger: true },
-  liquidation_reversal: { rsi: true, ema: true, bollinger: true }
+  liquidation_reversal: { rsi: true, ema: true, bollinger: true },
+  min_max_liquidity_ob: { orderBlocks: true, fvg: true, minMax: true }
 };
 
 const formatRatio = (ratio: number): string => {
@@ -116,12 +127,15 @@ export function PriceChart() {
   const [error, setError] = useState<string>();
   const [hoverPrice, setHoverPrice] = useState<number>();
   const [indicatorFlags, setIndicatorFlags] = useState<IndicatorFlags>(defaultIndicatorFlags);
+  const [deposit, setDeposit] = useState(1_000);
+  const [riskPercent, setRiskPercent] = useState(1);
   const [fibLabelGeometry, setFibLabelGeometry] = useState<FibonacciLabelGeometry[]>([]);
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
   const selected = useTerminalStore((state) => state.selected);
   const signals = useTerminalStore((state) => state.signals);
   const activeStrategies = useTerminalStore((state) => state.activeStrategies);
   const selectMarket = useTerminalStore((state) => state.selectMarket);
+  const pushToast = useTerminalStore((state) => state.pushToast);
 
   const visibleSignals = useMemo(
     () => filterVisibleSignals(signals, activeStrategies),
@@ -149,6 +163,20 @@ export function PriceChart() {
       ),
     [visibleSignals, selected]
   );
+  const minMaxDetails: MinMaxSignalDetails | undefined =
+    activeSignal?.strategy === "min_max_liquidity_ob"
+      ? readMinMaxSignalDetails(activeSignal)
+      : undefined;
+  const positionSize = useMemo(() => {
+    if (!activeSignal) return undefined;
+    const trade = minMaxDetails?.trade;
+    return calculatePositionSize({
+      deposit,
+      riskPercent,
+      entryPrice: trade?.entryPrice ?? activeSignal.entryPrice,
+      stopLoss: trade?.stopLoss ?? activeSignal.stopLoss
+    });
+  }, [activeSignal, deposit, minMaxDetails, riskPercent]);
 
   useEffect(() => {
     if (!activeSignal) return;
@@ -160,8 +188,48 @@ export function PriceChart() {
     const zones: MarketZone[] = [];
     if (indicatorFlags.orderBlocks) zones.push(...findOrderBlocks(safeCandles));
     if (indicatorFlags.fvg) zones.push(...findFairValueGaps(safeCandles));
+    if (indicatorFlags.minMax && minMaxDetails) {
+      const firstTime = safeCandles[0]?.time ?? 0;
+      const lastTime = safeCandles.at(-1)?.time ?? firstTime;
+      if (minMaxDetails.zone) {
+        zones.push({
+          id: `minmax-${minMaxDetails.zone.kind}`,
+          source: "min_max",
+          kind: minMaxDetails.zone.kind === "MIN" ? "bullish" : "bearish",
+          label: `${minMaxDetails.zone.kind} BUFFER`,
+          startTime: minMaxDetails.zone.startTime ? toChartTime(minMaxDetails.zone.startTime) : firstTime,
+          endTime: minMaxDetails.zone.endTime ? toChartTime(minMaxDetails.zone.endTime) : lastTime,
+          low: minMaxDetails.zone.bufferLow,
+          high: minMaxDetails.zone.bufferHigh
+        });
+      }
+      for (const pool of minMaxDetails.pools) {
+        zones.push({
+          id: `eq-${pool.kind}-${pool.startTime}`,
+          source: "eq_pool",
+          kind: pool.kind === "EQL" ? "bullish" : "bearish",
+          label: `${pool.kind}${pool.swept ? " SWEPT" : ""}`,
+          startTime: pool.startTime ? toChartTime(pool.startTime) : firstTime,
+          endTime: pool.endTime ? toChartTime(pool.endTime) : lastTime,
+          low: pool.price * 0.9995,
+          high: pool.price * 1.0005
+        });
+      }
+      for (const block of minMaxDetails.orderBlocks) {
+        zones.push({
+          id: `minmax-ob-${block.startTime}-${block.kind}`,
+          source: "order_block",
+          kind: block.kind,
+          label: `${block.kind === "bullish" ? "BULL" : "BEAR"} OB ${block.grade}`,
+          startTime: block.startTime ? toChartTime(block.startTime) : firstTime,
+          endTime: block.endTime ? toChartTime(block.endTime) : lastTime,
+          low: block.low,
+          high: block.high
+        });
+      }
+    }
     return zones;
-  }, [safeCandles, indicatorFlags.orderBlocks, indicatorFlags.fvg]);
+  }, [safeCandles, indicatorFlags.orderBlocks, indicatorFlags.fvg, indicatorFlags.minMax, minMaxDetails]);
 
   const zoneRenderModels = useMemo<ZoneRenderModel[]>(() => {
     const candleIndexByTime = new Map(safeCandles.map((candle, index) => [candle.time, index]));
@@ -478,7 +546,11 @@ export function PriceChart() {
       ...(Math.abs(activeSignal.tp3 - activeSignal.tp2) > Number.EPSILON
         ? [{ value: activeSignal.tp3, color: "#24c78b", title: "TP 3" }]
         : []),
-      { value: activeSignal.stopLoss, color: "#f05252", title: "STOP" }
+      {
+        value: activeSignal.stopLoss,
+        color: activeSignal.status === "breakeven_protected" ? "#3b82f6" : "#f05252",
+        title: activeSignal.status === "breakeven_protected" ? "BE STOP" : "STOP"
+      }
     ];
     signalPriceLinesRef.current = definitions.map((definition) =>
       series.createPriceLine({
@@ -679,6 +751,20 @@ export function PriceChart() {
     setIndicatorFlags((current) => ({ ...current, [key]: !current[key] }));
   };
 
+  const applyMinMaxLevels = () => {
+    setIndicatorFlags((current) => ({
+      ...current,
+      minMax: true,
+      orderBlocks: true,
+      fvg: true
+    }));
+    pushToast({
+      title: "Уровни применены",
+      message: "MIN/MAX, OB и FVG отображаются на графике",
+      tone: "success"
+    });
+  };
+
   const latest = safeCandles.at(-1);
   const chartNotice = loading
     ? "Загрузка котировок…"
@@ -736,6 +822,71 @@ export function PriceChart() {
           ) : null}
         </div>
 
+        {activeSignal?.strategy === "min_max_liquidity_ob" && minMaxDetails ? (
+          <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.045] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-300">
+                  Min/Max Liquidity & OB Buffer
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
+                  <span className="rounded-md border border-emerald-400/25 bg-emerald-400/10 px-2 py-1 font-semibold text-emerald-200">
+                    {minMaxStateLabel(activeSignal.status, minMaxDetails.fsmState)}
+                  </span>
+                  <span className="rounded-md border border-cyan-400/20 bg-cyan-400/10 px-2 py-1 text-cyan-200">
+                    Grade {minMaxDetails.grade}
+                  </span>
+                  {minMaxDetails.zone ? (
+                    <span className="font-mono text-slate-500">
+                      {minMaxDetails.zone.kind} {formatPrice(minMaxDetails.zone.price)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" onClick={applyMinMaxLevels}>
+                Применить уровни
+              </Button>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label className="block">
+                <span className="text-[9px] uppercase tracking-[0.12em] text-slate-600">Депозит</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={deposit}
+                  onChange={(event) => setDeposit(Math.max(0, Number(event.target.value) || 0))}
+                  className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-terminal-950 px-2 font-mono text-[10px] text-slate-200 outline-none focus:border-emerald-400/50"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[9px] uppercase tracking-[0.12em] text-slate-600">Риск %</span>
+                <input
+                  type="number"
+                  min="0.1"
+                  max="100"
+                  step="0.1"
+                  value={riskPercent}
+                  onChange={(event) => setRiskPercent(Math.min(100, Math.max(0.1, Number(event.target.value) || 0.1)))}
+                  className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-terminal-950 px-2 font-mono text-[10px] text-slate-200 outline-none focus:border-emerald-400/50"
+                />
+              </label>
+              <div>
+                <div className="text-[9px] uppercase tracking-[0.12em] text-slate-600">Объем монет</div>
+                <div className="mt-1 font-mono text-sm text-emerald-300">{positionSize?.quantity.toFixed(4) ?? "—"}</div>
+              </div>
+              <div>
+                <div className="text-[9px] uppercase tracking-[0.12em] text-slate-600">Плечо / капитал</div>
+                <div className="mt-1 font-mono text-sm text-cyan-300">
+                  {positionSize ? `${positionSize.leverage.toFixed(2)}x · ${formatUsd(positionSize.positionValue)}` : "—"}
+                </div>
+              </div>
+            </div>
+            <div className="mt-2 text-[9px] leading-relaxed text-slate-600">
+              TP1 40% · TP2 40% · TP3 20% · BE после TP1 или R ≥ 1.0
+            </div>
+          </div>
+        ) : null}
+
         <div className="mt-2 overflow-hidden">
           <SegmentedControl<Timeframe>
             value={selected.timeframe}
@@ -780,16 +931,26 @@ export function PriceChart() {
             {zoneRenderModels.map(({ zone }) => {
               const isBullish = zone.kind === "bullish";
               const isFvg = zone.source === "fvg";
-              const fill = isFvg
-                ? "rgba(245,158,11,.20)"
-                : isBullish
-                  ? "rgba(34,197,94,.25)"
-                  : "rgba(239,68,68,.25)";
-              const stroke = isFvg
-                ? "rgb(245,158,11)"
-                : isBullish
-                  ? "rgb(34,197,94)"
-                  : "rgb(239,68,68)";
+              const isMinMax = zone.source === "min_max";
+              const isPool = zone.source === "eq_pool";
+              const fill = isMinMax
+                ? isBullish ? "rgba(16,185,129,.14)" : "rgba(244,63,94,.14)"
+                : isPool
+                  ? isBullish ? "rgba(52,211,153,.22)" : "rgba(251,113,133,.22)"
+                  : isFvg
+                    ? "rgba(245,158,11,.20)"
+                    : isBullish
+                      ? "rgba(34,197,94,.25)"
+                      : "rgba(239,68,68,.25)";
+              const stroke = isMinMax
+                ? isBullish ? "rgb(16,185,129)" : "rgb(244,63,94)"
+                : isPool
+                  ? isBullish ? "rgb(52,211,153)" : "rgb(251,113,133)"
+                  : isFvg
+                    ? "rgb(245,158,11)"
+                    : isBullish
+                      ? "rgb(34,197,94)"
+                      : "rgb(239,68,68)";
               return (
                 <g
                   key={zone.id}
@@ -805,14 +966,16 @@ export function PriceChart() {
                     fill={fill}
                     stroke={stroke}
                     strokeWidth="1"
-                    strokeDasharray={zone.source === "fvg" ? "4 3" : "0"}
+                    strokeDasharray={isFvg || isMinMax || isPool ? "4 3" : "0"}
                   />
                   <text
                     data-zone-label
                     x="0"
                     y="0"
                     visibility="hidden"
-                    fill={isFvg ? "#f59e0b" : isBullish ? "#24c78b" : "#f05252"}
+                    fill={isMinMax || isPool
+                      ? isBullish ? "#34d399" : "#fb7185"
+                      : isFvg ? "#f59e0b" : isBullish ? "#24c78b" : "#f05252"}
                     fontSize="9"
                     fontFamily="Inter, sans-serif"
                     fontWeight="600"

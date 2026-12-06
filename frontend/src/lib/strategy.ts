@@ -23,13 +23,20 @@ export const strategyPresentation: Record<
     shortLabel: "💥 Разворот Ликвидаций",
     className: "bg-rose-500/15 text-rose-400 border-rose-500/30",
     markerLabel: "Разворот Ликвидаций"
+  },
+  min_max_liquidity_ob: {
+    label: "🎯 Min/Max Ликвидность (OB Buffer)",
+    shortLabel: "🎯 Min/Max OB",
+    className: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
+    markerLabel: "Min/Max Liquidity"
   }
 };
 
 export const defaultActiveStrategies: ActiveStrategies = {
   smc_sniper: true,
   bollinger_breakout: true,
-  liquidation_reversal: true
+  liquidation_reversal: true,
+  min_max_liquidity_ob: true
 };
 
 export function loadActiveStrategies(): ActiveStrategies {
@@ -41,7 +48,8 @@ export function loadActiveStrategies(): ActiveStrategies {
     return {
       smc_sniper: parsed.smc_sniper ?? true,
       bollinger_breakout: parsed.bollinger_breakout ?? true,
-      liquidation_reversal: parsed.liquidation_reversal ?? true
+      liquidation_reversal: parsed.liquidation_reversal ?? true,
+      min_max_liquidity_ob: parsed.min_max_liquidity_ob ?? true
     };
   } catch {
     return { ...defaultActiveStrategies };

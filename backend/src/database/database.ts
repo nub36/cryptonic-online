@@ -67,6 +67,7 @@ type SignalQueryOptions = {
 type LifecyclePatch = {
   status?: SignalStatus;
   tpHit?: 0 | 1 | 2 | 3;
+  stopLoss?: number;
   maePercent?: number;
   mfePercent?: number;
   durationMinutes?: number;
@@ -140,15 +141,13 @@ export class TerminalDatabase {
       .prepare(
         `INSERT INTO signals (
           id, created_at, updated_at, exchange, symbol, timeframe, mode, direction, type,
-          detector_type, priority, confidence, entry_price, stop_loss, tp1, tp2, tp3, atr,
-          strategy, priority, confidence, entry_price, stop_loss, tp1, tp2, tp3, atr,
+          detector_type, strategy, priority, confidence, entry_price, stop_loss, tp1, tp2, tp3, atr,
           rvol, volume_ratio, candle_body_ratio, btc_trend, liquidation_volume_60s,
           mae_percent, mfe_percent, duration_minutes, expires_at, price_change_percent,
           status, tp_hit, metadata
         ) VALUES (
           @id, @createdAt, @updatedAt, @exchange, @symbol, @timeframe, @mode, @direction, @type,
-          @detectorType, @priority, @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr,
-          @strategy, @priority, @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr,
+          @detectorType, @strategy, @priority, @confidence, @entryPrice, @stopLoss, @tp1, @tp2, @tp3, @atr,
           @rvol, @volumeRatio, @candleBodyRatio, @btcTrend, @liquidationVolume60s,
           @maePercent, @mfePercent, @durationMinutes, @expiresAt, @priceChangePercent,
           @status, @tpHit, @metadata
@@ -167,6 +166,7 @@ export class TerminalDatabase {
     const next = {
       status: patch.status ?? current.status,
       tpHit: patch.tpHit ?? current.tpHit,
+      stopLoss: patch.stopLoss ?? current.stopLoss,
       maePercent: patch.maePercent ?? current.maePercent,
       mfePercent: patch.mfePercent ?? current.mfePercent,
       durationMinutes: patch.durationMinutes ?? current.durationMinutes,
@@ -175,7 +175,7 @@ export class TerminalDatabase {
     this.database
       .prepare(
         `UPDATE signals
-         SET status = @status, tp_hit = @tpHit, mae_percent = @maePercent,
+         SET status = @status, tp_hit = @tpHit, stop_loss = @stopLoss, mae_percent = @maePercent,
              mfe_percent = @mfePercent, duration_minutes = @durationMinutes,
              updated_at = @updatedAt
          WHERE id = @id`
@@ -230,7 +230,7 @@ export class TerminalDatabase {
     const rows = this.database
       .prepare<[], SignalRow>(
         `SELECT * FROM signals
-         WHERE status IN ('active', 'tp1_hit')
+         WHERE status IN ('active', 'breakeven_protected', 'tp1_hit')
          ORDER BY created_at DESC`
       )
       .all();
@@ -278,7 +278,7 @@ export class TerminalDatabase {
         )
         SELECT
           COUNT(*) AS total,
-          SUM(CASE WHEN status IN ('active', 'tp1_hit') THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN status IN ('active', 'breakeven_protected', 'tp1_hit') THEN 1 ELSE 0 END) AS active,
           SUM(CASE WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') THEN 1 ELSE 0 END) AS wins,
           SUM(CASE WHEN status IN ('sl_hit', 'closed_sl') THEN 1 ELSE 0 END) AS losses,
           COALESCE(AVG(CASE WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') THEN mae_percent END), 0) AS average_mae,
@@ -523,6 +523,7 @@ export class TerminalDatabase {
   }
 
   private migrate(): void {
+    this.migrateSignalsSchema();
     this.migrateLiquidations();
     const existing = new Set(
       (this.database.prepare("PRAGMA table_info(signals)").all() as Array<{ name: string }>).map(
@@ -564,7 +565,7 @@ export class TerminalDatabase {
          WHEN detector_type = 'liquidation_cascade' THEN 'liquidation_reversal'
          ELSE 'bollinger_breakout'
        END
-       WHERE strategy NOT IN ('smc_sniper', 'bollinger_breakout', 'liquidation_reversal')`
+       WHERE strategy NOT IN ('smc_sniper', 'bollinger_breakout', 'liquidation_reversal', 'min_max_liquidity_ob')`
     );
     this.database.exec(
       `UPDATE signals SET status = CASE
@@ -574,8 +575,59 @@ export class TerminalDatabase {
        END WHERE status IN ('closed_tp', 'closed_sl')`
     );
     this.database.exec(
+      `CREATE INDEX IF NOT EXISTS idx_signals_mode ON signals(mode, type)`
+    );
+    this.database.exec(
       `CREATE INDEX IF NOT EXISTS idx_signals_mode_type ON signals(mode, type)`
     );
+  }
+
+  private migrateSignalsSchema(): void {
+    const table = this.database
+      .prepare<[string], { sql: string }>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?"
+      )
+      .get("signals");
+    if (!table?.sql || table.sql.includes("'min_max_liquidity_ob'")) return;
+
+    const columns = (
+      this.database.prepare("PRAGMA table_info(signals)").all() as Array<{ name: string }>
+    ).map((column) => column.name);
+    const schemaPath = path.join(moduleDirectory, "schema.sql");
+    this.database.exec("PRAGMA foreign_keys = OFF");
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      for (const index of [
+        "idx_signals_created_at",
+        "idx_signals_symbol",
+        "idx_signals_status",
+        "idx_signals_mode",
+        "idx_signals_strategy",
+        "idx_signals_mode_type"
+      ]) {
+        this.database.exec(`DROP INDEX IF EXISTS ${index}`);
+      }
+      this.database.exec("ALTER TABLE signals RENAME TO signals_legacy");
+      this.database.exec(readFileSync(schemaPath, "utf8"));
+      const targetColumns = new Set(
+        (this.database.prepare("PRAGMA table_info(signals)").all() as Array<{ name: string }>)
+          .map((column) => column.name)
+      );
+      const copyColumns = columns.filter((column) => targetColumns.has(column));
+      if (copyColumns.length > 0) {
+        const columnList = copyColumns.map((column) => `"${column}"`).join(", ");
+        this.database.exec(
+          `INSERT INTO signals (${columnList}) SELECT ${columnList} FROM signals_legacy`
+        );
+      }
+      this.database.exec("DROP TABLE signals_legacy");
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.database.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   private migrateLiquidations(): void {
@@ -649,7 +701,9 @@ export class TerminalDatabase {
       direction: row.direction,
       type: row.type === "dump" ? "dump" : "pump",
       detectorType: row.detector_type === "liquidation_cascade" ? "liquidation_cascade" : "volume_price",
-      strategy: row.strategy === "smc_sniper" || row.strategy === "liquidation_reversal"
+      strategy: row.strategy === "smc_sniper" ||
+        row.strategy === "liquidation_reversal" ||
+        row.strategy === "min_max_liquidity_ob"
         ? row.strategy
         : "bollinger_breakout",
       priority: row.priority ?? "normal",

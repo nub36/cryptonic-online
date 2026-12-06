@@ -1,6 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, Clock3, Droplets, Gauge, Target } from "lucide-react";
 import { Badge } from "../components-ui/badge";
 import { formatDateTime, formatPercent, formatPrice } from "../lib/format";
+import { minMaxStateLabel, readMinMaxSignalDetails } from "../lib/min-max";
 import { strategyPresentation } from "../lib/strategy";
 import { cn } from "../lib/utils";
 import type { SignalStatus, TradingSignal } from "../types";
@@ -9,6 +10,10 @@ const statusPresentation: Record<SignalStatus, { label: string; className: strin
   active: {
     label: "Активен",
     className: "bg-terminal-cyan/10 text-terminal-cyan"
+  },
+  breakeven_protected: {
+    label: "BREAKEVEN_PROTECTED",
+    className: "bg-blue-400/10 text-blue-300"
   },
   tp1_hit: {
     label: "TP1 достигнут",
@@ -51,6 +56,9 @@ export function SignalCard({
   const averageRR = riskDistance > 0 ? rewardDistance / riskDistance : 0;
   const status = statusPresentation[signal.status];
   const strategy = strategyPresentation[signal.strategy];
+  const minMax = signal.strategy === "min_max_liquidity_ob"
+    ? readMinMaxSignalDetails(signal)
+    : undefined;
 
   return (
     <button
@@ -89,7 +97,10 @@ export function SignalCard({
       </div>
 
       <div className="mt-2">
-        <Badge tone="neutral" className={strategy.className}>{strategy.label}</Badge>
+        <Badge tone="neutral" className={strategy.className}>
+          {strategy.label}
+          {minMax ? ` · ${minMax.grade}` : ""}
+        </Badge>
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-terminal-950/45 p-2 font-mono text-[9px] sm:grid-cols-4">
@@ -110,6 +121,22 @@ export function SignalCard({
           <div className="mt-0.5 text-terminal-red">{formatPrice(signal.stopLoss)}</div>
         </div>
       </div>
+
+      {minMax ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.04] px-2.5 py-2 text-[9px]">
+          <span className="font-semibold uppercase tracking-[0.12em] text-emerald-300">
+            FSM {minMaxStateLabel(signal.status, minMax.fsmState)}
+          </span>
+          <span className="font-mono text-slate-500">
+            R:R 1:{minMax.trade?.riskReward.toFixed(2) ?? averageRR.toFixed(2)}
+          </span>
+          {minMax.zone ? (
+            <span className="font-mono text-slate-500">
+              {minMax.zone.kind} {formatPrice(minMax.zone.price)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[9px] text-slate-500">
         <div className="flex flex-wrap items-center gap-3">
@@ -138,7 +165,7 @@ export function SignalCard({
         {signal.status === "tp1_hit" || signal.status === "tp2_hit" ? ` · TP${signal.tpHit}` : ""}
       </div>
 
-      {signal.status !== "active" ? (
+        {signal.status !== "active" ? (
         <div className="mt-2 grid grid-cols-3 gap-2 text-center font-mono text-[9px] text-slate-600">
           <span>MAE {signal.maePercent.toFixed(2)}%</span>
           <span>MFE {signal.mfePercent.toFixed(2)}%</span>

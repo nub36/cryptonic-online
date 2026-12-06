@@ -8,7 +8,8 @@ import type { ActiveStrategies, TradingSignal } from "../src/types";
 const active: ActiveStrategies = {
   smc_sniper: true,
   bollinger_breakout: false,
-  liquidation_reversal: true
+  liquidation_reversal: true,
+  min_max_liquidity_ob: true
 };
 
 function signal(id: string, strategy: TradingSignal["strategy"]): TradingSignal {

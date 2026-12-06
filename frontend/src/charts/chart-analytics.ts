@@ -12,7 +12,7 @@ export interface BollingerBands {
 }
 
 export type MarketZoneKind = "bullish" | "bearish";
-export type MarketZoneSource = "order_block" | "fvg";
+export type MarketZoneSource = "order_block" | "fvg" | "min_max" | "eq_pool";
 
 export interface MarketZone {
   id: string;
