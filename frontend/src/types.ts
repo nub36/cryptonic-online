@@ -167,3 +167,17 @@ export interface ToastMessage {
   message: string;
   tone: "success" | "danger" | "info";
 }
+
+export type NotificationItem =
+  | {
+      id: string;
+      type: "signal";
+      createdAt: number;
+      signal: TradingSignal;
+    }
+  | {
+      id: string;
+      type: "liquidation";
+      createdAt: number;
+      liquidation: LiquidationEvent;
+    };

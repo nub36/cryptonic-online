@@ -27,24 +27,26 @@ interface TerminalState {
   filters: TerminalFilters;
   selected: { exchange: MarketSnapshot["exchange"]; symbol: string; timeframe: Timeframe; signalId?: string };
   unread: number;
+  notificationsClearedAt: number;
   soundEnabled: boolean;
   settingsOpen: boolean;
   toasts: ToastMessage[];
   setConnected: (connected: boolean) => void;
   setMarkets: (markets: MarketSnapshot[]) => void;
   setSignals: (signals: TradingSignal[]) => void;
-  addSignal: (signal: TradingSignal) => void;
+  addSignal: (signal: TradingSignal) => boolean;
   setMarketEvents: (marketEvents: MarketEvent[]) => void;
   addMarketEvent: (marketEvent: MarketEvent) => void;
   updateSignal: (signal: TradingSignal) => void;
   setLiquidations: (liquidations: LiquidationEvent[]) => void;
-  addLiquidation: (liquidation: LiquidationEvent) => void;
+  addLiquidation: (liquidation: LiquidationEvent) => boolean;
   setStats: (stats: SignalStats) => void;
   setSettings: (settings: TerminalSettings) => void;
   setStrategyEnabled: (strategy: keyof ActiveStrategies, enabled: boolean) => void;
   setFilters: (filters: Partial<TerminalFilters>) => void;
   selectMarket: (selection: TerminalState["selected"]) => void;
   clearUnread: () => void;
+  clearNotifications: () => void;
   toggleSound: () => void;
   setSettingsOpen: (open: boolean) => void;
   pushToast: (toast: Omit<ToastMessage, "id">) => void;
@@ -110,17 +112,29 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   filters: defaultFilters,
   selected: { exchange: "binance", symbol: "BTC/USDT", timeframe: "5m" },
   unread: 0,
+  notificationsClearedAt: 0,
   soundEnabled: true,
   settingsOpen: false,
   toasts: [],
   setConnected: (connected) => set({ connected }),
   setMarkets: (markets) => set({ markets }),
   setSignals: (signals) => set({ signals }),
-  addSignal: (signal) =>
-    set((state) => ({
-      signals: [signal, ...state.signals].slice(0, 250),
-      unread: state.activeStrategies[signal.strategy] ? state.unread + 1 : state.unread
-    })),
+  addSignal: (signal) => {
+    let added = false;
+    set((state) => {
+      if (state.signals.some((item) => item.id === signal.id)) return state;
+      added = true;
+      return {
+        signals: [signal, ...state.signals].slice(0, 250),
+        unread:
+          state.activeStrategies[signal.strategy] &&
+          signal.createdAt > state.notificationsClearedAt
+            ? state.unread + 1
+            : state.unread
+      };
+    });
+    return added;
+  },
   setMarketEvents: (marketEvents) => set({ marketEvents }),
   addMarketEvent: (marketEvent) =>
     set((state) => ({
@@ -131,13 +145,21 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       signals: state.signals.map((item) => (item.id === signal.id ? signal : item))
     })),
   setLiquidations: (liquidations) => set({ liquidations }),
-  addLiquidation: (liquidation) =>
-    set((state) => ({
-      liquidations: [
-        liquidation,
-        ...state.liquidations.filter((item) => item.id !== liquidation.id)
-      ].slice(0, 500)
-    })),
+  addLiquidation: (liquidation) => {
+    let added = false;
+    set((state) => {
+      if (state.liquidations.some((item) => item.id === liquidation.id)) return state;
+      added = true;
+      const usdValue = liquidation.usdValue ?? liquidation.notionalUsdt ?? 0;
+      return {
+        liquidations: [liquidation, ...state.liquidations].slice(0, 500),
+        unread: usdValue >= 50_000 && liquidation.createdAt > state.notificationsClearedAt
+          ? state.unread + 1
+          : state.unread
+      };
+    });
+    return added;
+  },
   setStats: (stats) => set({ stats }),
   setSettings: (settings) => set({ settings }),
   setStrategyEnabled: (strategy, enabled) =>
@@ -153,6 +175,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       filters: { ...state.filters, timeframe: selection.timeframe }
     })),
   clearUnread: () => set({ unread: 0 }),
+  clearNotifications: () => set({ unread: 0, notificationsClearedAt: Date.now() }),
   toggleSound: () => set((state) => ({ soundEnabled: !state.soundEnabled })),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   pushToast: (toast) => {

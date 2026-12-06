@@ -9,7 +9,7 @@ export function Header({ onOpenFilters }: { onOpenFilters: () => void }) {
   const setSettingsOpen = useTerminalStore((state) => state.setSettingsOpen);
 
   return (
-    <header className="sticky top-0 z-50 overflow-x-hidden border-b border-white/[0.07] bg-terminal-950/95 backdrop-blur-xl">
+    <header className="sticky top-0 z-[80] overflow-visible border-b border-white/[0.07] bg-terminal-950/95 backdrop-blur-xl">
       <div className="mx-auto flex h-14 max-w-[1800px] items-center justify-between gap-2 px-3 sm:h-16 sm:px-4 lg:px-6">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-terminal-cyan/25 bg-terminal-cyan/10 shadow-glow sm:h-9 sm:w-9">

@@ -1,8 +1,18 @@
 let context: AudioContext | undefined;
 
-export function playNotificationSound(tone: "success" | "danger" | "info" = "info"): void {
+export function unlockAudio(): void {
   try {
     context ??= new AudioContext();
+    if (context.state === "suspended") void context.resume();
+  } catch {
+    // Audio is optional until the browser allows playback.
+  }
+}
+
+export function playNotificationSound(tone: "success" | "danger" | "info" = "info"): void {
+  try {
+    unlockAudio();
+    if (!context) return;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     oscillator.connect(gain);

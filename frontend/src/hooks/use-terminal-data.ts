@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { apiGet } from "../lib/api";
 import { formatPrice } from "../lib/format";
+import { LARGE_LIQUIDATION_USD, liquidationUsdValue } from "../lib/notifications";
 import { playNotificationSound } from "../lib/notification-sound";
 import { useTerminalStore } from "../stores/terminal-store";
 import type {
@@ -82,8 +83,8 @@ export function useTerminalData(): void {
         const current = useTerminalStore.getState();
         if (event.type === "signal:new") {
           const signal = event.payload as TradingSignal;
-          current.addSignal(signal);
-          if (current.activeStrategies[signal.strategy]) {
+          const isNew = current.addSignal(signal);
+          if (isNew && current.activeStrategies[signal.strategy]) {
             if (current.soundEnabled) playNotificationSound(signal.type === "dump" ? "danger" : "success");
             current.pushToast({
               title: signal.type === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
@@ -96,7 +97,19 @@ export function useTerminalData(): void {
         } else if (event.type === "market:event") {
           current.addMarketEvent(event.payload as MarketEvent);
         } else if (event.type === "liquidation:new") {
-          current.addLiquidation(event.payload as LiquidationEvent);
+          const liquidation = event.payload as LiquidationEvent;
+          const isNew = current.addLiquidation(liquidation);
+          const usdValue = liquidationUsdValue(liquidation);
+          if (isNew && usdValue >= LARGE_LIQUIDATION_USD) {
+            if (current.soundEnabled) {
+              playNotificationSound(liquidation.side === "long" ? "danger" : "success");
+            }
+            current.pushToast({
+              title: "Крупная ликвидация",
+              message: `${liquidation.symbol} · ${formatPrice(liquidation.price)}`,
+              tone: liquidation.side === "long" ? "danger" : "success"
+            });
+          }
         } else if (event.type === "market:snapshot") {
           const incoming = event.payload as MarketSnapshot[];
           const shouldAutoSelect = current.markets.length === 0 && incoming.length > 0;
