@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   disablePushNotifications,
   enablePushNotifications,
+  getPushPermission,
   getPushSubscription,
   isPushSupported
 } from "../lib/push";
@@ -13,8 +14,14 @@ export function PushNotificationControl({ compact = false }: { compact?: boolean
   const pushToast = useTerminalStore((state) => state.pushToast);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [permission, setPermission] = useState(getPushPermission);
 
   useEffect(() => {
+    setPermission(getPushPermission());
+    if (getPushPermission() === "denied") {
+      setEnabled(false);
+      return;
+    }
     void getPushSubscription()
       .then((subscription) => setEnabled(Boolean(subscription)))
       .catch(() => setEnabled(false));
@@ -37,6 +44,7 @@ export function PushNotificationControl({ compact = false }: { compact?: boolean
         });
       }
     } catch (error) {
+      setPermission(getPushPermission());
       pushToast({
         title: "Не удалось изменить push",
         message: error instanceof Error ? error.message : "Неизвестная ошибка",
@@ -61,7 +69,9 @@ export function PushNotificationControl({ compact = false }: { compact?: boolean
           {enabled ? "Push включены" : "🔔 Включить push-уведомления"}
         </div>
         <div className="mt-1 text-[9px] leading-relaxed text-slate-500">
-          {isPushSupported()
+          {permission === "denied"
+            ? "Уведомления заблокированы. Откройте 🔒 → Настройки сайта → Уведомления → Разрешить."
+            : isPushSupported()
             ? "Даже при закрытом сайте: ликвидации и торговые сигналы"
             : "Браузер не поддерживает системные push-уведомления"}
         </div>
@@ -69,7 +79,7 @@ export function PushNotificationControl({ compact = false }: { compact?: boolean
       <Button
         variant={enabled ? "danger" : "primary"}
         size="sm"
-        disabled={busy || !isPushSupported()}
+        disabled={busy || !isPushSupported() || permission === "denied"}
         onClick={() => void toggle()}
       >
         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}

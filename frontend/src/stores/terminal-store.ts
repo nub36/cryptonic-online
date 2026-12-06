@@ -157,7 +157,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   pushToast: (toast) => {
     const id = crypto.randomUUID();
-    set((state) => ({ toasts: [...state.toasts, { ...toast, id }].slice(-3) }));
+    set((state) => {
+      const duplicate = state.toasts.some(
+        (item) => item.title === toast.title && item.message === toast.message
+      );
+      return duplicate ? state : { toasts: [...state.toasts, { ...toast, id }].slice(-3) };
+    });
     window.setTimeout(() => get().dismissToast(id), 5_500);
   },
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }))

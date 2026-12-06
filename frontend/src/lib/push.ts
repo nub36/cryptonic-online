@@ -9,6 +9,11 @@ export function isPushSupported(): boolean {
   );
 }
 
+export function getPushPermission(): NotificationPermission | "unsupported" {
+  if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+  return Notification.permission;
+}
+
 export function urlBase64ToUint8Array(value: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (value.length % 4)) % 4);
   const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -35,11 +40,14 @@ export async function getPushSubscription(): Promise<PushSubscriptionJSON | null
 
 export async function enablePushNotifications(): Promise<PushSubscriptionJSON> {
   if (!isPushSupported()) throw new Error("Push-уведомления не поддерживаются этим браузером");
-  const permission =
-    Notification.permission === "granted"
-      ? "granted"
-      : await Notification.requestPermission();
-  if (permission !== "granted") throw new Error("Разрешение на уведомления не выдано");
+  const currentPermission = getPushPermission();
+  if (currentPermission === "denied") {
+    throw new Error("Уведомления заблокированы. Разрешите их в настройках сайта: 🔒 → Уведомления → Разрешить.");
+  }
+  const permission = currentPermission === "granted" ? "granted" : await Notification.requestPermission();
+  if (permission !== "granted") {
+    throw new Error("Разрешение на уведомления не выдано. Выберите «Разрешить» в запросе браузера.");
+  }
 
   const registration = await registerPushServiceWorker();
   const existing = await registration.pushManager.getSubscription();
