@@ -12,6 +12,7 @@ import {
   VolumeX
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatPrice, formatRelativeTime, formatUsd } from "../lib/format";
 import { buildNotificationItems, liquidationUsdValue } from "../lib/notifications";
 import { playNotificationSound, unlockAudio } from "../lib/notification-sound";
@@ -256,7 +257,7 @@ export function NotificationBell() {
         ) : null}
       </Button>
 
-      {open ? (
+      {open ? createPortal(
         <>
           <button
             type="button"
@@ -268,7 +269,7 @@ export function NotificationBell() {
             role="dialog"
             aria-modal="true"
             aria-label="Центр уведомлений"
-            className="fixed inset-x-2 bottom-2 z-[120] flex max-h-[calc(100dvh-6rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-terminal-850/98 shadow-panel backdrop-blur-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[26rem] sm:max-h-[min(38rem,calc(100vh-7rem))]"
+            className="fixed inset-x-2 bottom-2 z-[200] flex max-h-[calc(100dvh-6rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-terminal-850/98 shadow-panel backdrop-blur-xl sm:bottom-auto sm:left-auto sm:right-4 sm:top-[5.25rem] sm:w-[26rem] sm:max-h-[min(38rem,calc(100vh-7rem))]"
           >
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
               <div>
@@ -357,7 +358,8 @@ export function NotificationBell() {
               )}
             </div>
           </section>
-        </>
+        </>,
+        document.body
       ) : null}
     </div>
   );
