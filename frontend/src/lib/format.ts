@@ -1,6 +1,6 @@
 export function formatPrice(value: number): string {
   if (!Number.isFinite(value)) return "—";
-  const digits = value >= 1000 ? 2 : value >= 1 ? 4 : value >= 0.01 ? 6 : 8;
+  const digits = value >= 1000 ? 2 : value >= 1 ? 2 : value >= 0.01 ? 4 : value >= 0.0001 ? 6 : 8;
   return value.toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits

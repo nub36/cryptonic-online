@@ -1,5 +1,6 @@
 import ccxt, { type Exchange } from "ccxt";
 import type { Candle, ExchangeName, MarketSnapshot, Timeframe } from "../types.js";
+import { buildSymbolCandidates, normalizeSymbol } from "../market-data/symbol-resolver.js";
 import { createLogger, round } from "../utils.js";
 
 const exchangeConstructors: Record<ExchangeName, new () => Exchange> = {
@@ -59,7 +60,9 @@ export class ExchangeConnector {
   }
 
   async getCandles(symbol: string, timeframe: Timeframe, limit = 120): Promise<Candle[]> {
-    const rows = await this.exchange.fetchOHLCV(symbol, timeframe, undefined, limit);
+    await this.exchange.loadMarkets();
+    const resolvedSymbol = this.resolveMarketSymbol(symbol);
+    const rows = await this.exchange.fetchOHLCV(resolvedSymbol, timeframe, undefined, limit);
     return rows.map(([time, open, high, low, close, volume]) => ({
       time: Math.floor(Number(time) / 1000),
       open: Number(open),
@@ -68,6 +71,21 @@ export class ExchangeConnector {
       close: Number(close),
       volume: Number(volume)
     }));
+  }
+
+  private resolveMarketSymbol(symbol: string): string {
+    const markets = Object.values(this.exchange.markets ?? {});
+    for (const candidate of buildSymbolCandidates(symbol)) {
+      if (this.exchange.markets?.[candidate]) return candidate;
+      const normalizedCandidate = normalizeSymbol(candidate);
+      const match = markets.find(
+        (market) =>
+          normalizeSymbol(market.symbol ?? "") === normalizedCandidate ||
+          normalizeSymbol(String(market.id ?? "")) === normalizedCandidate
+      );
+      if (match?.symbol) return match.symbol;
+    }
+    return symbol;
   }
 
   async close(): Promise<void> {

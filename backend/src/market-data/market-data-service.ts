@@ -14,6 +14,7 @@ import type {
 } from "../types.js";
 import { calculateAtr, calculateEma } from "../signal-engine/indicators.js";
 import { PumpDumpClassifier } from "./pump-dump-classifier.js";
+import { buildSymbolCandidates, normalizeCandles } from "./symbol-resolver.js";
 import { createLogger, sleep } from "../utils.js";
 
 export type BroadcastEvent = {
@@ -89,7 +90,37 @@ export class MarketDataService {
     timeframe: Timeframe,
     limit = 120
   ): Promise<Candle[]> {
-    return this.exchangeManager.getCandles(exchange, symbol, timeframe, Math.min(limit, 500));
+    const exchanges: ExchangeName[] = [
+      exchange,
+      ...(["kucoin", "gateio", "binance", "bingx"] as ExchangeName[])
+    ].filter((candidate, index, values) => values.indexOf(candidate) === index);
+    const candidates = buildSymbolCandidates(symbol);
+
+    for (const candidateExchange of exchanges) {
+      for (const candidateSymbol of candidates) {
+        try {
+          const candles = await this.exchangeManager.getCandles(
+            candidateExchange,
+            candidateSymbol,
+            timeframe,
+            Math.min(limit, 500)
+          );
+          const normalized = normalizeCandles(candles);
+          if (normalized.length > 0) return normalized;
+        } catch (error) {
+          if (
+            candidateExchange === exchanges.at(-1) &&
+            candidateSymbol === candidates.at(-1)
+          ) {
+            this.logger.warn(
+              `Candle lookup failed for ${candidateExchange}:${candidateSymbol}`,
+              String(error)
+            );
+          }
+        }
+      }
+    }
+    return [];
   }
 
   updateSignalStatuses(price: number, symbol: string): void {

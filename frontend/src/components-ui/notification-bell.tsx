@@ -1,5 +1,6 @@
 import { Bell, BellOff, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
+import { formatPrice } from "../lib/format";
 import { strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
 import { Button } from "./button";
@@ -49,7 +50,8 @@ export function NotificationBell() {
                   </span>
                 </div>
                 <div className="mt-1 text-[9px] text-slate-500">
-                  Entry {signal.entryPrice} · SL {signal.stopLoss} · TP1 {signal.tp1}
+                  Entry {formatPrice(signal.entryPrice)} · SL {formatPrice(signal.stopLoss)} · TP1{" "}
+                  {formatPrice(signal.tp1)}
                 </div>
               </div>
             ))}

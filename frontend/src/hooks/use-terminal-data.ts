@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { apiGet } from "../lib/api";
+import { formatPrice } from "../lib/format";
 import { playNotificationSound } from "../lib/notification-sound";
 import { useTerminalStore } from "../stores/terminal-store";
 import type {
@@ -86,7 +87,7 @@ export function useTerminalData(): void {
             if (current.soundEnabled) playNotificationSound(signal.type === "dump" ? "danger" : "success");
             current.pushToast({
               title: signal.type === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
-              message: `${signal.symbol} · Entry ${signal.entryPrice}`,
+              message: `${signal.symbol} · Entry ${formatPrice(signal.entryPrice)}`,
               tone: signal.type === "dump" ? "danger" : "success"
             });
           }

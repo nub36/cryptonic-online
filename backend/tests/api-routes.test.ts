@@ -87,7 +87,16 @@ describe("signal API", () => {
 
     const marketData = {
       listMarkets: () => [],
-      getCandles: async () => []
+      getCandles: async () => [
+        {
+          time: 60,
+          open: 0.000018,
+          high: 0.000019,
+          low: 0.000017,
+          close: 0.00001842,
+          volume: 1_000
+        }
+      ]
     } as unknown as MarketDataService;
     const app = Fastify();
     registerApiRoutes(app, database, marketData, new SettingsService(settings(), database));
@@ -96,6 +105,21 @@ describe("signal API", () => {
       database.close();
     });
     await app.ready();
+
+    const klinesResponse = await app.inject({
+      method: "GET",
+      url: "/api/klines?exchange=binance&symbol=PEPE%2FUSDT&timeframe=1m&limit=300"
+    });
+    expect(klinesResponse.statusCode).toBe(200);
+    expect(klinesResponse.json()).toMatchObject({
+      data: [{ time: 60, close: 0.00001842 }]
+    });
+
+    const legacyCandlesResponse = await app.inject({
+      method: "GET",
+      url: "/api/candles?exchange=binance&symbol=PEPE%2FUSDT&timeframe=1m"
+    });
+    expect(legacyCandlesResponse.statusCode).toBe(200);
 
     const exportResponse = await app.inject({
       method: "GET",

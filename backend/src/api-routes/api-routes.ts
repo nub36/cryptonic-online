@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { TerminalDatabase } from "../database/database.js";
 import type { MarketDataService } from "../market-data/market-data-service.js";
@@ -7,7 +7,6 @@ import type {
   ExchangeName,
   SignalExportFilters,
   SignalStatus,
-  Timeframe,
   TradingMode
 } from "../types.js";
 
@@ -60,6 +59,13 @@ const signalQuerySchema = z.object({
 
 const exportQuerySchema = signalQuerySchema.extend({
   format: z.literal("csv")
+});
+
+const candleQuerySchema = z.object({
+  exchange: z.enum(exchanges),
+  symbol: z.string().min(1),
+  timeframe: z.enum(timeframes),
+  limit: z.coerce.number().int().min(1).max(500).default(120)
 });
 
 function httpError(statusCode: number, message: string): Error {
@@ -119,25 +125,19 @@ export function registerApiRoutes(
     };
   });
 
-  app.get("/api/candles", async (request) => {
-    const query = request.query as Record<string, string | undefined>;
-    if (!query.exchange || !query.symbol || !query.timeframe) {
-      throw httpError(400, "exchange, symbol and timeframe are required");
-    }
-    if (!exchanges.includes(query.exchange as ExchangeName)) {
-      throw httpError(400, "Unsupported exchange");
-    }
-    if (!timeframes.includes(query.timeframe as Timeframe)) {
-      throw httpError(400, "Unsupported timeframe");
-    }
+  const loadCandles = async (request: FastifyRequest) => {
+    const query = candleQuerySchema.parse(request.query);
     const candles = await marketData.getCandles(
-      query.exchange as ExchangeName,
+      query.exchange,
       query.symbol,
-      query.timeframe as Timeframe,
-      query.limit ? Number(query.limit) : 120
+      query.timeframe,
+      query.limit
     );
     return { data: candles };
-  });
+  };
+
+  app.get("/api/candles", loadCandles);
+  app.get("/api/klines", loadCandles);
 
   app.get("/api/signals", async (request) => {
     const parsed = signalQuerySchema.parse(request.query);

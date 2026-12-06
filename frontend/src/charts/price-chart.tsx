@@ -7,6 +7,7 @@ import {
   type IPriceLine,
   type ISeriesApi,
   type Logical,
+  type MouseEventParams,
   type SeriesMarker,
   type UTCTimestamp
 } from "lightweight-charts";
@@ -14,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "../components-ui/badge";
 import { SegmentedControl } from "../components-ui/segmented-control";
 import { apiGet } from "../lib/api";
+import { getPriceScaleFormat, sanitizeCandles } from "../lib/candle-data";
 import { formatPrice } from "../lib/format";
 import { filterVisibleSignals, strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
@@ -112,6 +114,7 @@ export function PriceChart() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [hoverPrice, setHoverPrice] = useState<number>();
   const [indicatorFlags, setIndicatorFlags] = useState<IndicatorFlags>(defaultIndicatorFlags);
   const [fibLabelGeometry, setFibLabelGeometry] = useState<FibonacciLabelGeometry[]>([]);
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
@@ -124,6 +127,7 @@ export function PriceChart() {
     () => filterVisibleSignals(signals, activeStrategies),
     [signals, activeStrategies]
   );
+  const safeCandles = useMemo(() => sanitizeCandles(candles), [candles]);
 
   const activeSignal = useMemo(
     () =>
@@ -154,24 +158,24 @@ export function PriceChart() {
 
   const marketZones = useMemo(() => {
     const zones: MarketZone[] = [];
-    if (indicatorFlags.orderBlocks) zones.push(...findOrderBlocks(candles));
-    if (indicatorFlags.fvg) zones.push(...findFairValueGaps(candles));
+    if (indicatorFlags.orderBlocks) zones.push(...findOrderBlocks(safeCandles));
+    if (indicatorFlags.fvg) zones.push(...findFairValueGaps(safeCandles));
     return zones;
-  }, [candles, indicatorFlags.orderBlocks, indicatorFlags.fvg]);
+  }, [safeCandles, indicatorFlags.orderBlocks, indicatorFlags.fvg]);
 
   const zoneRenderModels = useMemo<ZoneRenderModel[]>(() => {
-    const candleIndexByTime = new Map(candles.map((candle, index) => [candle.time, index]));
-    const lastTime = candles.at(-1)?.time ?? Number.POSITIVE_INFINITY;
+    const candleIndexByTime = new Map(safeCandles.map((candle, index) => [candle.time, index]));
+    const lastTime = safeCandles.at(-1)?.time ?? Number.POSITIVE_INFINITY;
     return marketZones.map((zone) => ({
       zone,
       startIndex: candleIndexByTime.get(zone.startTime) ?? 0,
-      endIndex: candleIndexByTime.get(zone.endTime) ?? Math.max(0, candles.length - 1),
+      endIndex: candleIndexByTime.get(zone.endTime) ?? Math.max(0, safeCandles.length - 1),
       active: zone.endTime >= lastTime
     }));
-  }, [candles, marketZones]);
+  }, [safeCandles, marketZones]);
 
-  const rsiData = useMemo(() => calculateRsiSeries(candles, 14), [candles]);
-  const fibonacciLevels = useMemo(() => calculateFibonacciLevels(candles), [candles]);
+  const rsiData = useMemo(() => calculateRsiSeries(safeCandles, 14), [safeCandles]);
+  const fibonacciLevels = useMemo(() => calculateFibonacciLevels(safeCandles), [safeCandles]);
 
   const setZoneElement = (id: string, element: SVGGElement | null) => {
     if (element) zoneElementRefs.current.set(id, element);
@@ -189,6 +193,10 @@ export function PriceChart() {
         textColor: "#768497",
         fontFamily: "Inter, ui-sans-serif, system-ui",
         fontSize: 11
+      },
+      localization: {
+        locale: "en-US",
+        priceFormatter: formatPrice
       },
       grid: {
         vertLines: { color: "rgba(255,255,255,.035)" },
@@ -220,6 +228,14 @@ export function PriceChart() {
       priceFormat: { type: "volume" },
       priceScaleId: "volume"
     });
+    const handleCrosshairMove = (param: MouseEventParams) => {
+      const data = param.seriesData.get(candleSeries);
+      const price = data && "close" in data ? data.close : undefined;
+      setHoverPrice(
+        typeof price === "number" && Number.isFinite(price) ? price : undefined
+      );
+    };
+    chart.subscribeCrosshairMove(handleCrosshairMove);
     chart.priceScale("volume").applyOptions({
       scaleMargins: { top: 0.82, bottom: 0 }
     });
@@ -236,6 +252,7 @@ export function PriceChart() {
     observer.observe(container);
     return () => {
       observer.disconnect();
+      chart.unsubscribeCrosshairMove(handleCrosshairMove);
       chart.remove();
       chartRef.current = undefined;
       candleSeriesRef.current = undefined;
@@ -255,14 +272,21 @@ export function PriceChart() {
     });
     const load = async () => {
       try {
-        const data = await apiGet<Candle[]>(`/api/candles?${query.toString()}`);
-        if (!cancelled) setCandles(data);
+        const data = await apiGet<Candle[]>(`/api/klines?${query.toString()}`);
+        if (!cancelled) setCandles(sanitizeCandles(data));
       } catch (reason) {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : "Не удалось загрузить график");
+        if (!cancelled) {
+          setError(
+            reason instanceof Error
+              ? `${reason.message}. Переключение источника…`
+              : "Не удалось загрузить котировки. Переключение источника…"
+          );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
     };
+    setCandles([]);
     void load();
     return () => {
       cancelled = true;
@@ -271,8 +295,16 @@ export function PriceChart() {
 
   useEffect(() => {
     if (!candleSeriesRef.current || !volumeSeriesRef.current) return;
+    const priceFormat = getPriceScaleFormat(safeCandles);
+    candleSeriesRef.current.applyOptions({
+      priceFormat: {
+        type: "price",
+        precision: priceFormat.precision,
+        minMove: priceFormat.minMove
+      }
+    });
     candleSeriesRef.current.setData(
-      candles.map((candle) => ({
+      safeCandles.map((candle) => ({
         time: toChartTime(candle.time),
         open: candle.open,
         high: candle.high,
@@ -281,7 +313,7 @@ export function PriceChart() {
       }))
     );
     volumeSeriesRef.current.setData(
-      candles.map((candle) => ({
+      safeCandles.map((candle) => ({
         time: toChartTime(candle.time),
         value: candle.volume,
         color: candle.close >= candle.open ? "rgba(36,199,139,.28)" : "rgba(240,82,82,.28)"
@@ -304,14 +336,15 @@ export function PriceChart() {
       }))
       .sort((left, right) => Number(left.time) - Number(right.time));
     candleSeriesRef.current.setMarkers(markers);
-    chartRef.current?.timeScale().fitContent();
-  }, [candles, visibleSignals, selected]);
+    if (safeCandles.length > 0) chartRef.current?.timeScale().fitContent();
+  }, [safeCandles, visibleSignals, selected]);
 
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
     const series = indicatorSeriesRef.current;
-    const bollinger = calculateBollingerBands(candles);
+    const bollinger = calculateBollingerBands(safeCandles);
+    const priceFormat = getPriceScaleFormat(safeCandles);
     const definitions: Array<{
       key: string;
       enabled: boolean;
@@ -319,9 +352,9 @@ export function PriceChart() {
       color: string;
       width: 1 | 2;
     }> = [
-      { key: "ema20", enabled: indicatorFlags.ema, data: calculateEmaSeries(candles, 20), color: "#facc15", width: 1 },
-      { key: "ema50", enabled: indicatorFlags.ema, data: calculateEmaSeries(candles, 50), color: "#22d3ee", width: 1 },
-      { key: "ema200", enabled: indicatorFlags.ema, data: calculateEmaSeries(candles, 200), color: "#a78bfa", width: 2 },
+      { key: "ema20", enabled: indicatorFlags.ema, data: calculateEmaSeries(safeCandles, 20), color: "#facc15", width: 1 },
+      { key: "ema50", enabled: indicatorFlags.ema, data: calculateEmaSeries(safeCandles, 50), color: "#22d3ee", width: 1 },
+      { key: "ema200", enabled: indicatorFlags.ema, data: calculateEmaSeries(safeCandles, 200), color: "#a78bfa", width: 2 },
       { key: "bbUpper", enabled: indicatorFlags.bollinger, data: bollinger.upper, color: "#22d3ee", width: 1 },
       { key: "bbMiddle", enabled: indicatorFlags.bollinger, data: bollinger.middle, color: "#64748b", width: 1 },
       { key: "bbLower", enabled: indicatorFlags.bollinger, data: bollinger.lower, color: "#60a5fa", width: 1 }
@@ -341,7 +374,19 @@ export function PriceChart() {
         lineWidth: definition.width,
         priceLineVisible: false,
         lastValueVisible: false,
-        crosshairMarkerVisible: false
+        crosshairMarkerVisible: false,
+        priceFormat: {
+          type: "price",
+          precision: priceFormat.precision,
+          minMove: priceFormat.minMove
+        }
+      });
+      target.applyOptions({
+        priceFormat: {
+          type: "price",
+          precision: priceFormat.precision,
+          minMove: priceFormat.minMove
+        }
       });
       series[definition.key] = target;
       target.setData(definition.data.map((point) => ({
@@ -349,7 +394,7 @@ export function PriceChart() {
         value: point.value
       })));
     }
-  }, [candles, indicatorFlags]);
+  }, [safeCandles, indicatorFlags]);
 
   useEffect(() => {
     const series = candleSeriesRef.current;
@@ -628,13 +673,20 @@ export function PriceChart() {
       mainChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncToRsi);
       rsiChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncToMain);
     };
-  }, [indicatorFlags.rsi, candles]);
+  }, [indicatorFlags.rsi, safeCandles]);
 
   const toggleIndicator = (key: IndicatorKey) => {
     setIndicatorFlags((current) => ({ ...current, [key]: !current[key] }));
   };
 
-  const latest = candles.at(-1);
+  const latest = safeCandles.at(-1);
+  const chartNotice = loading
+    ? "Загрузка котировок…"
+    : error
+      ? error
+      : safeCandles.length === 0
+        ? "Переключение источника…"
+        : undefined;
   return (
     <div className="flex min-h-[430px] flex-col sm:min-h-[520px]">
       <div className="border-b border-white/[0.06] px-3 py-3 sm:px-4">
@@ -647,7 +699,7 @@ export function PriceChart() {
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3">
               <span className="font-mono text-lg text-slate-100">
-                {latest ? formatPrice(latest.close) : "—"}
+                {latest ? formatPrice(hoverPrice ?? latest.close) : "—"}
               </span>
               {activeSignal ? (
                 <span
@@ -796,14 +848,14 @@ export function PriceChart() {
             ))}
           </svg>
         </div>
-        {loading ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-terminal-900/50 text-xs text-slate-500">
-            Загрузка рыночных данных…
-          </div>
-        ) : null}
-        {error ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-terminal-900/80 px-4 text-center text-xs text-terminal-red">
-            {error}
+        {chartNotice ? (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-terminal-900/80 px-4 text-center text-xs text-slate-400">
+            <div className="flex items-center gap-2">
+              {!error ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-600 border-t-terminal-cyan" />
+              ) : null}
+              <span className={error ? "text-terminal-red" : undefined}>{chartNotice}</span>
+            </div>
           </div>
         ) : null}
       </div>
