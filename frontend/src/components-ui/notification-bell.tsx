@@ -1,5 +1,6 @@
 import { Bell, BellOff, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
+import { strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
 import { Button } from "./button";
 
@@ -7,6 +8,7 @@ export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const unread = useTerminalStore((state) => state.unread);
   const signals = useTerminalStore((state) => state.signals);
+  const activeStrategies = useTerminalStore((state) => state.activeStrategies);
   const soundEnabled = useTerminalStore((state) => state.soundEnabled);
   const clearUnread = useTerminalStore((state) => state.clearUnread);
   const toggleSound = useTerminalStore((state) => state.toggleSound);
@@ -38,12 +40,12 @@ export function NotificationBell() {
             </Button>
           </div>
           <div className="mt-2 max-h-72 space-y-2 overflow-y-auto">
-            {signals.slice(0, 8).map((signal) => (
+            {signals.filter((signal) => activeStrategies[signal.strategy]).slice(0, 8).map((signal) => (
               <div key={signal.id} className="rounded-lg bg-white/[0.035] p-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-semibold text-slate-200">{signal.symbol}</span>
-                  <span className="text-[8px] uppercase tracking-[0.12em] text-slate-600">
-                    {signal.type}
+                  <span className="text-[8px] font-semibold text-slate-500">
+                    {strategyPresentation[signal.strategy].shortLabel}
                   </span>
                 </div>
                 <div className="mt-1 text-[9px] text-slate-500">

@@ -2,6 +2,7 @@ import { Search, SlidersHorizontal } from "lucide-react";
 import { Badge } from "../components-ui/badge";
 import { SegmentedControl } from "../components-ui/segmented-control";
 import { Select } from "../components-ui/select";
+import { StrategyToggles } from "../components-ui/strategy-toggles";
 import { useTerminalStore } from "../stores/terminal-store";
 import type { ExchangeName, Timeframe } from "../types";
 
@@ -65,6 +66,9 @@ export function FiltersPanel() {
             className="h-9 w-full accent-terminal-cyan"
           />
         </div>
+      </div>
+      <div className="mt-3 border-t border-white/[0.055] pt-3">
+        <StrategyToggles />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.055] pt-3">
         <span className="mr-1 text-[9px] uppercase tracking-[0.14em] text-slate-600">Analysis timeframe</span>

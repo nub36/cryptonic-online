@@ -229,24 +229,34 @@ export class TerminalDatabase {
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const row = this.database
       .prepare(
-        `SELECT
+        `WITH scored AS (
+          SELECT
+            *,
+            CASE
+              WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') AND direction IN ('pump', 'liquidation_rebound') THEN (tp1 - entry_price) / entry_price * 100
+              WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') AND direction = 'dump' THEN (entry_price - tp1) / entry_price * 100
+              WHEN status IN ('sl_hit', 'closed_sl') AND direction IN ('pump', 'liquidation_rebound') THEN (stop_loss - entry_price) / entry_price * 100
+              WHEN status IN ('sl_hit', 'closed_sl') AND direction = 'dump' THEN (entry_price - stop_loss) / entry_price * 100
+              ELSE 0
+            END AS trade_pnl
+          FROM signals
+          ${where}
+        )
+        SELECT
           COUNT(*) AS total,
           SUM(CASE WHEN status IN ('active', 'tp1_hit') THEN 1 ELSE 0 END) AS active,
           SUM(CASE WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') THEN 1 ELSE 0 END) AS wins,
           SUM(CASE WHEN status IN ('sl_hit', 'closed_sl') THEN 1 ELSE 0 END) AS losses,
           COALESCE(AVG(CASE WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') THEN mae_percent END), 0) AS average_mae,
           COALESCE(AVG(mfe_percent), 0) AS average_mfe,
-          COALESCE(SUM(CASE
-            WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') AND direction IN ('pump', 'liquidation_rebound') THEN (tp1 - entry_price) / entry_price * 100
-            WHEN status IN ('tp1_hit', 'tp2_hit', 'closed_tp') AND direction = 'dump' THEN (entry_price - tp1) / entry_price * 100
-            WHEN status IN ('sl_hit', 'closed_sl') AND direction IN ('pump', 'liquidation_rebound') THEN (stop_loss - entry_price) / entry_price * 100
-            WHEN status IN ('sl_hit', 'closed_sl') AND direction = 'dump' THEN (entry_price - stop_loss) / entry_price * 100
-            ELSE 0 END), 0) AS pnl_percent,
+          COALESCE(SUM(trade_pnl), 0) AS pnl_percent,
           COALESCE(AVG(CASE
             WHEN direction IN ('pump', 'liquidation_rebound') THEN (tp2 - entry_price) / ABS(entry_price - stop_loss)
             WHEN direction = 'dump' THEN (entry_price - tp2) / ABS(entry_price - stop_loss)
-            ELSE 0 END), 0) AS average_rr
-        FROM signals ${where}`
+            ELSE 0 END), 0) AS average_rr,
+          COALESCE(SUM(CASE WHEN trade_pnl > 0 THEN trade_pnl ELSE 0 END), 0) AS gross_profit,
+          COALESCE(SUM(CASE WHEN trade_pnl < 0 THEN -trade_pnl ELSE 0 END), 0) AS gross_loss
+        FROM scored`
       )
       .get(params) as {
         total: number;
@@ -257,6 +267,8 @@ export class TerminalDatabase {
         average_mfe: number;
         pnl_percent: number;
         average_rr: number;
+        gross_profit: number;
+        gross_loss: number;
       };
     const decided = (row?.wins ?? 0) + (row?.losses ?? 0);
     return {
@@ -268,7 +280,10 @@ export class TerminalDatabase {
       pnlPercent: round(row?.pnl_percent ?? 0, 2),
       averageRR: round(row?.average_rr ?? 0, 2),
       averageMaePercent: round(row?.average_mae ?? 0, 2),
-      averageMfePercent: round(row?.average_mfe ?? 0, 2)
+      averageMfePercent: round(row?.average_mfe ?? 0, 2),
+      profitFactor: (row?.gross_loss ?? 0) > 0
+        ? round((row?.gross_profit ?? 0) / row!.gross_loss, 2)
+        : (row?.gross_profit ?? 0) > 0 ? 999 : 0
     };
   }
 

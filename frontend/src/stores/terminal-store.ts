@@ -1,6 +1,9 @@
 import { create } from "zustand";
+import { loadActiveStrategies, persistActiveStrategies } from "../lib/strategy";
 import type {
+  ActiveStrategies,
   LiquidationEvent,
+  MarketEvent,
   MarketSnapshot,
   SignalDirection,
   SignalStats,
@@ -16,9 +19,11 @@ interface TerminalState {
   connected: boolean;
   markets: MarketSnapshot[];
   signals: TradingSignal[];
+  marketEvents: MarketEvent[];
   liquidations: LiquidationEvent[];
   stats: SignalStats;
   settings: TerminalSettings;
+  activeStrategies: ActiveStrategies;
   filters: TerminalFilters;
   selected: { exchange: MarketSnapshot["exchange"]; symbol: string; timeframe: Timeframe; signalId?: string };
   unread: number;
@@ -29,11 +34,14 @@ interface TerminalState {
   setMarkets: (markets: MarketSnapshot[]) => void;
   setSignals: (signals: TradingSignal[]) => void;
   addSignal: (signal: TradingSignal) => void;
+  setMarketEvents: (marketEvents: MarketEvent[]) => void;
+  addMarketEvent: (marketEvent: MarketEvent) => void;
   updateSignal: (signal: TradingSignal) => void;
   setLiquidations: (liquidations: LiquidationEvent[]) => void;
   addLiquidation: (liquidation: LiquidationEvent) => void;
   setStats: (stats: SignalStats) => void;
   setSettings: (settings: TerminalSettings) => void;
+  setStrategyEnabled: (strategy: keyof ActiveStrategies, enabled: boolean) => void;
   setFilters: (filters: Partial<TerminalFilters>) => void;
   selectMarket: (selection: TerminalState["selected"]) => void;
   clearUnread: () => void;
@@ -58,6 +66,12 @@ const defaultFilters: TerminalFilters = {
   signalStatus: "all"
 };
 
+const defaultActiveStrategies: ActiveStrategies = {
+  smc_sniper: true,
+  bollinger_breakout: true,
+  liquidation_reversal: true
+};
+
 const defaultSettings: TerminalSettings = {
   mode: "scalp",
   enabledExchanges: ["binance", "kucoin", "gateio", "bingx"],
@@ -77,6 +91,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   connected: false,
   markets: [],
   signals: [],
+  marketEvents: [],
   liquidations: [],
   stats: {
     total: 0,
@@ -87,9 +102,11 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     pnlPercent: 0,
     averageRR: 0,
     averageMaePercent: 0,
-    averageMfePercent: 0
+    averageMfePercent: 0,
+    profitFactor: 0
   },
   settings: defaultSettings,
+  activeStrategies: loadActiveStrategies(),
   filters: defaultFilters,
   selected: { exchange: "binance", symbol: "BTC/USDT", timeframe: "5m" },
   unread: 0,
@@ -102,7 +119,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   addSignal: (signal) =>
     set((state) => ({
       signals: [signal, ...state.signals].slice(0, 250),
-      unread: state.unread + 1
+      unread: state.activeStrategies[signal.strategy] ? state.unread + 1 : state.unread
+    })),
+  setMarketEvents: (marketEvents) => set({ marketEvents }),
+  addMarketEvent: (marketEvent) =>
+    set((state) => ({
+      marketEvents: [marketEvent, ...state.marketEvents].slice(0, 250)
     })),
   updateSignal: (signal) =>
     set((state) => ({
@@ -113,6 +135,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set((state) => ({ liquidations: [liquidation, ...state.liquidations].slice(0, 250) })),
   setStats: (stats) => set({ stats }),
   setSettings: (settings) => set({ settings }),
+  setStrategyEnabled: (strategy, enabled) =>
+    set((state) => {
+      const activeStrategies = { ...state.activeStrategies, [strategy]: enabled };
+      persistActiveStrategies(activeStrategies);
+      return { activeStrategies };
+    }),
   setFilters: (filters) => set((state) => ({ filters: { ...state.filters, ...filters } })),
   selectMarket: (selection) =>
     set((state) => ({

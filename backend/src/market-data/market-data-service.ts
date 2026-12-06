@@ -12,7 +12,8 @@ import type {
   Timeframe,
   TradingSignal
 } from "../types.js";
-import { calculateEma } from "../signal-engine/indicators.js";
+import { calculateAtr, calculateEma } from "../signal-engine/indicators.js";
+import { PumpDumpClassifier } from "./pump-dump-classifier.js";
 import { createLogger, sleep } from "../utils.js";
 
 export type BroadcastEvent = {
@@ -21,7 +22,8 @@ export type BroadcastEvent = {
     | "signal:update"
     | "liquidation:new"
     | "liquidation:cascade"
-    | "market:snapshot";
+    | "market:snapshot"
+    | "market:event";
   payload: unknown;
 };
 
@@ -37,6 +39,7 @@ export class MarketDataService {
   private refreshing = false;
   private allowedSymbolHook?: (symbols: string[]) => void;
   private readonly recentLiquidations = new Map<string, LiquidationMemoryRecord[]>();
+  private readonly pumpDumpClassifier = new PumpDumpClassifier();
   private readonly logger = createLogger("market-data");
 
   constructor(
@@ -158,7 +161,7 @@ export class MarketDataService {
     });
     this.recentLiquidations.set(
       event.symbol,
-      records.filter((record) => record.createdAt >= Date.now() - 120_000)
+      records.filter((record) => record.createdAt >= Date.now() - 180_000)
     );
     this.broadcast({ type: "liquidation:new", payload: event });
   }
@@ -256,6 +259,7 @@ export class MarketDataService {
                     liquidationVolume60s: this.getLiquidationVolumes(snapshot.symbol)
                   }
                 );
+                this.classifyMarketEvent(snapshot, candles, timeframe, context);
               }
             } catch (error) {
               this.logger.warn(`Candle analysis failed for ${snapshot.symbol}`, String(error));
@@ -293,8 +297,11 @@ export class MarketDataService {
     }
   }
 
-  private getLiquidationVolumes(symbol: string): { long: number; short: number } {
-    const cutoff = Date.now() - 60_000;
+  private getLiquidationVolumes(
+    symbol: string,
+    windowMs = 60_000
+  ): { long: number; short: number } {
+    const cutoff = Date.now() - windowMs;
     const records = (this.recentLiquidations.get(symbol) ?? []).filter(
       (record) => record.createdAt >= cutoff
     );
@@ -306,6 +313,86 @@ export class MarketDataService {
         .filter((record) => record.side === "short")
         .reduce((sum, record) => sum + record.notionalUsdt, 0)
     };
+  }
+
+  private classifyMarketEvent(
+    snapshot: MarketSnapshot,
+    candles: Candle[],
+    timeframe: Timeframe,
+    context: SignalContext
+  ): void {
+    if (candles.length < 2) return;
+    const timeframeSeconds: Record<Timeframe, number> = {
+      "1m": 60,
+      "5m": 300,
+      "15m": 900,
+      "1h": 3_600,
+      "4h": 14_400,
+      "1d": 86_400
+    };
+    const seconds = timeframeSeconds[timeframe];
+    const windowCount = Math.min(
+      candles.length,
+      seconds <= 180 ? Math.max(1, Math.round(180 / seconds)) : 1
+    );
+    const windowCandles = candles.slice(-windowCount);
+    const priorCandles = candles.slice(0, -windowCount);
+    const first = windowCandles[0]!;
+    const last = windowCandles.at(-1)!;
+    const quoteVolume = (candle: Candle): number =>
+      candle.quoteVolume ?? candle.volume * candle.close;
+    const quoteVolumeWindowUsdt = windowCandles.reduce(
+      (sum, candle) => sum + quoteVolume(candle),
+      0
+    );
+    const baselineCandles = priorCandles.slice(-30);
+    const quoteVolumeBaselineUsdt = baselineCandles.length > 0
+      ? baselineCandles.reduce((sum, candle) => sum + quoteVolume(candle), 0) / baselineCandles.length
+      : 0;
+    const takerBuyQuoteVolume = windowCandles.reduce(
+      (sum, candle) => sum + (candle.takerBuyQuoteVolume ?? 0),
+      0
+    );
+    const high = Math.max(...windowCandles.map((candle) => candle.high));
+    const low = Math.min(...windowCandles.map((candle) => candle.low));
+    const fallbackBuyRatio = high > low ? (last.close - low) / (high - low) : 0.5;
+    const priorLookback = Math.max(1, Math.round(3_600 / seconds));
+    const priorIndex = Math.max(0, candles.length - 1 - windowCount - priorLookback);
+    const priorPrice = candles[priorIndex]?.close ?? first.open;
+    const preReturn1h = priorPrice > 0 ? (first.open - priorPrice) / priorPrice : 0;
+    const priorWindow = candles.slice(
+      Math.max(0, candles.length - windowCount - 20),
+      Math.max(0, candles.length - windowCount)
+    );
+    const rangeBreakout = priorWindow.length > 0 && (
+      last.close > Math.max(...priorWindow.map((candle) => candle.high)) ||
+      last.close < Math.min(...priorWindow.map((candle) => candle.low))
+    );
+    const liquidationVolumes = this.getLiquidationVolumes(snapshot.symbol, 180_000);
+    const result = this.pumpDumpClassifier.evaluate({
+      exchange: snapshot.exchange,
+      symbol: snapshot.symbol,
+      priceStart: first.open,
+      priceNow: last.close,
+      priceHighWindow: high,
+      priceLowWindow: low,
+      atr14: calculateAtr(candles, 14),
+      quoteVolumeWindowUsdt,
+      quoteVolumeBaselineUsdt,
+      buyRatio: takerBuyQuoteVolume > 0
+        ? takerBuyQuoteVolume / Math.max(quoteVolumeWindowUsdt, Number.EPSILON)
+        : fallbackBuyRatio,
+      preReturn1h,
+      liquidationLong180sUsdt: liquidationVolumes.long,
+      liquidationShort180sUsdt: liquidationVolumes.short,
+      btcRelativeStrength: last.close >= first.open
+        ? context.btcTrend === "bullish"
+        : context.btcTrend === "bearish",
+      rangeBreakout
+    });
+    if (result.event) {
+      this.broadcast({ type: "market:event", payload: result.event });
+    }
   }
 
   private getPreferredSymbols(snapshots: MarketSnapshot[], limit: number): MarketSnapshot[] {

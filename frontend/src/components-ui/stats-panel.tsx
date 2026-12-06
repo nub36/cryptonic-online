@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { apiDownload, apiGet } from "../lib/api";
+import { strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
 import type { SignalStats, SignalStrategy, SignalType, TradingMode } from "../types";
 import { Button } from "./button";
@@ -102,6 +103,12 @@ export function StatsPanel() {
       tone: stats.pnlPercent >= 0 ? "text-terminal-green" : "text-terminal-red"
     },
     {
+      label: "Profit Factor",
+      value: stats.profitFactor >= 999 ? "∞" : stats.profitFactor.toFixed(2),
+      icon: Target,
+      tone: stats.profitFactor >= 1 ? "text-terminal-green" : "text-terminal-red"
+    },
+    {
       label: "TP / SL",
       value: `${stats.wins} / ${stats.losses}`,
       icon: Target,
@@ -160,9 +167,9 @@ export function StatsPanel() {
           value={strategy}
           options={[
             { value: "all", label: "Все стратегии" },
-            { value: "smc_sniper", label: "🎯 SMC" },
-            { value: "bollinger_breakout", label: "⚡ Bollinger" },
-            { value: "liquidation_reversal", label: "🌊 Liq" }
+            { value: "smc_sniper", label: strategyPresentation.smc_sniper.label },
+            { value: "bollinger_breakout", label: strategyPresentation.bollinger_breakout.label },
+            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label }
           ]}
           onChange={setStrategy}
         />

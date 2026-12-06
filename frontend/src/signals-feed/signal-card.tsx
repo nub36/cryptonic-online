@@ -1,8 +1,9 @@
 import { ArrowDownRight, ArrowUpRight, Clock3, Droplets, Gauge, Target } from "lucide-react";
 import { Badge } from "../components-ui/badge";
 import { formatDateTime, formatPercent, formatPrice } from "../lib/format";
+import { strategyPresentation } from "../lib/strategy";
 import { cn } from "../lib/utils";
-import type { SignalStatus, SignalStrategy, TradingSignal } from "../types";
+import type { SignalStatus, TradingSignal } from "../types";
 
 const statusPresentation: Record<SignalStatus, { label: string; className: string }> = {
   active: {
@@ -32,21 +33,6 @@ const statusPresentation: Record<SignalStatus, { label: string; className: strin
   closed_sl: {
     label: "Выбит по SL",
     className: "bg-terminal-red/10 text-terminal-red"
-  }
-};
-
-const strategyPresentation: Record<SignalStrategy, { label: string; className: string }> = {
-  smc_sniper: {
-    label: "🎯 SMC Sniper",
-    className: "border-emerald-300/25 bg-emerald-300/10 text-emerald-200"
-  },
-  bollinger_breakout: {
-    label: "⚡ Bollinger Breakout",
-    className: "border-cyan-300/25 bg-cyan-300/10 text-cyan-200"
-  },
-  liquidation_reversal: {
-    label: "🌊 Liq Reversal",
-    className: "border-fuchsia-300/25 bg-fuchsia-300/10 text-fuchsia-200"
   }
 };
 

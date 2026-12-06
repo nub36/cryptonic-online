@@ -35,6 +35,8 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  quoteVolume?: number;
+  takerBuyQuoteVolume?: number;
 }
 
 export interface TradingSignal {
@@ -83,6 +85,36 @@ export interface LiquidationEvent {
   notionalUsdt: number;
 }
 
+export type MarketEventType =
+  | "PUMP"
+  | "DUMP"
+  | "BOUNCE"
+  | "PULLBACK"
+  | "SQUEEZE_PUMP"
+  | "CASCADE_DUMP";
+
+export interface MarketEvent {
+  id: string;
+  createdAt: number;
+  exchange: ExchangeName;
+  symbol: string;
+  eventType: MarketEventType;
+  price: number;
+  returnPercent: number;
+  preReturn1hPercent: number;
+  thresholdPercent: number;
+  rvol: number;
+  quoteVolumeWindowUsdt: number;
+  buyRatio: number;
+  dominance: number;
+  score: number;
+  hasLiquidation: boolean;
+  btcRelativeStrength: boolean;
+  note: string;
+}
+
+export type ActiveStrategies = Record<SignalStrategy, boolean>;
+
 export interface SignalStats {
   total: number;
   active: number;
@@ -93,6 +125,7 @@ export interface SignalStats {
   averageRR: number;
   averageMaePercent: number;
   averageMfePercent: number;
+  profitFactor: number;
 }
 
 export interface TerminalSettings {

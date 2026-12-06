@@ -4,6 +4,7 @@ import { playNotificationSound } from "../lib/notification-sound";
 import { useTerminalStore } from "../stores/terminal-store";
 import type {
   LiquidationEvent,
+  MarketEvent,
   MarketSnapshot,
   SignalStats,
   TerminalSettings,
@@ -81,14 +82,18 @@ export function useTerminalData(): void {
         if (event.type === "signal:new") {
           const signal = event.payload as TradingSignal;
           current.addSignal(signal);
-          if (current.soundEnabled) playNotificationSound(signal.type === "dump" ? "danger" : "success");
-          current.pushToast({
-            title: signal.type === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
-            message: `${signal.symbol} · Entry ${signal.entryPrice}`,
-            tone: signal.type === "dump" ? "danger" : "success"
-          });
+          if (current.activeStrategies[signal.strategy]) {
+            if (current.soundEnabled) playNotificationSound(signal.type === "dump" ? "danger" : "success");
+            current.pushToast({
+              title: signal.type === "dump" ? "Новый dump-сигнал" : "Новый pump-сигнал",
+              message: `${signal.symbol} · Entry ${signal.entryPrice}`,
+              tone: signal.type === "dump" ? "danger" : "success"
+            });
+          }
         } else if (event.type === "signal:update") {
           current.updateSignal(event.payload as TradingSignal);
+        } else if (event.type === "market:event") {
+          current.addMarketEvent(event.payload as MarketEvent);
         } else if (event.type === "liquidation:new") {
           current.addLiquidation(event.payload as LiquidationEvent);
         } else if (event.type === "market:snapshot") {

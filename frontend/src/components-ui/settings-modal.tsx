@@ -6,6 +6,7 @@ import type { ExchangeName, TerminalSettings, Timeframe, TradingMode } from "../
 import { Button } from "./button";
 import { Modal } from "./modal";
 import { SegmentedControl } from "./segmented-control";
+import { StrategyToggles } from "./strategy-toggles";
 
 const exchangeOptions: Array<{ value: ExchangeName; label: string }> = [
   { value: "binance", label: "Binance" },
@@ -166,6 +167,8 @@ export function SettingsModal() {
             })}
           </div>
         </section>
+
+        <StrategyToggles />
 
         <section>
           <div className="mb-3 text-xs font-semibold text-white">Таймфреймы анализа</div>

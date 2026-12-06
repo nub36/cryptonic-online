@@ -27,7 +27,7 @@ import { MarketOverview } from "./market-overview";
 import { formatCompactUsd, formatPercent } from "./lib/format";
 import { SignalsFeed } from "./signals-feed/signals-feed";
 import { useTerminalStore } from "./stores/terminal-store";
-import type { SignalType, TradingSignal } from "./types";
+import type { MarketEvent, SignalType, TradingSignal } from "./types";
 
 type SheetKind = "pump" | "dump" | "all" | "liquidations" | "stats" | "filters";
 
@@ -46,7 +46,7 @@ export function App() {
     setSheet(kind);
   };
 
-  const handleSignalSelect = (_signal: TradingSignal) => {
+  const handleSignalSelect = (_item: TradingSignal | MarketEvent) => {
     setSheet(null);
   };
 

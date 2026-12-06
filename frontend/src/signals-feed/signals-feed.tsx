@@ -1,8 +1,11 @@
 import { Activity, Radio } from "lucide-react";
 import { SegmentedControl } from "../components-ui/segmented-control";
 import { Select } from "../components-ui/select";
+import { StrategyToggles } from "../components-ui/strategy-toggles";
+import { filterVisibleSignals, marketEventTab, strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
 import type {
+  MarketEvent,
   SignalDirection,
   SignalStatus,
   SignalStrategy,
@@ -11,29 +14,56 @@ import type {
   TradingMode,
   TradingSignal
 } from "../types";
+import { MarketEventCard } from "./market-event-card";
 import { SignalCard } from "./signal-card";
+
+type FeedItem =
+  | { kind: "signal"; createdAt: number; signal: TradingSignal }
+  | { kind: "market-event"; createdAt: number; event: MarketEvent };
 
 export function SignalsFeed({
   onSignalSelect
 }: {
-  onSignalSelect?: (signal: TradingSignal) => void;
+  onSignalSelect?: (item: TradingSignal | MarketEvent) => void;
 }) {
   const signals = useTerminalStore((state) => state.signals);
+  const marketEvents = useTerminalStore((state) => state.marketEvents);
+  const activeStrategies = useTerminalStore((state) => state.activeStrategies);
   const selected = useTerminalStore((state) => state.selected);
   const filters = useTerminalStore((state) => state.filters);
   const setFilters = useTerminalStore((state) => state.setFilters);
   const selectMarket = useTerminalStore((state) => state.selectMarket);
 
-  const filtered = signals.filter((signal) => {
+  const filteredSignals = filterVisibleSignals(signals, activeStrategies).filter((signal) => {
     if (filters.signalType !== "all" && signal.type !== filters.signalType) return false;
     if (filters.signalMode !== "all" && signal.mode !== filters.signalMode) return false;
     if (filters.signalStrategy !== "all" && signal.strategy !== filters.signalStrategy) return false;
     if (filters.signalDirection !== "all" && signal.direction !== filters.signalDirection) return false;
     if (filters.signalStatus !== "all" && signal.status !== filters.signalStatus) return false;
     if (filters.signalTimeframe !== "all" && signal.timeframe !== filters.signalTimeframe) return false;
-    if (signal.rvol < filters.minSignalVolumeRatio) return false;
-    return true;
+    return signal.rvol >= filters.minSignalVolumeRatio;
   });
+
+  const filteredMarketEvents = marketEvents.filter((event) => {
+    if (filters.signalType !== "all" && marketEventTab(event.eventType) !== filters.signalType) return false;
+    if (filters.signalMode !== "all" || filters.signalStrategy !== "all") return false;
+    if (filters.signalDirection !== "all" || filters.signalStatus !== "all") return false;
+    if (filters.signalTimeframe !== "all") return false;
+    return event.rvol >= filters.minSignalVolumeRatio;
+  });
+
+  const feedItems: FeedItem[] = [
+    ...filteredSignals.map((signal) => ({
+      kind: "signal" as const,
+      createdAt: signal.createdAt,
+      signal
+    })),
+    ...filteredMarketEvents.map((event) => ({
+      kind: "market-event" as const,
+      createdAt: event.createdAt,
+      event
+    }))
+  ].sort((left, right) => right.createdAt - left.createdAt);
 
   return (
     <div className="flex min-h-[360px] flex-col sm:min-h-[560px]">
@@ -72,12 +102,15 @@ export function SignalsFeed({
           value={filters.signalStrategy}
           options={[
             { value: "all", label: "Все стратегии" },
-            { value: "smc_sniper", label: "🎯 SMC" },
-            { value: "bollinger_breakout", label: "⚡ Bollinger" },
-            { value: "liquidation_reversal", label: "🌊 Liq" }
+            { value: "smc_sniper", label: strategyPresentation.smc_sniper.label },
+            { value: "bollinger_breakout", label: strategyPresentation.bollinger_breakout.label },
+            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label }
           ]}
           onChange={(value) => setFilters({ signalStrategy: value })}
         />
+        <div className="mt-3 border-t border-white/[0.055] pt-3">
+          <StrategyToggles />
+        </div>
 
         <div className="mt-2 grid grid-cols-2 gap-2">
           <Select
@@ -135,31 +168,47 @@ export function SignalsFeed({
       </div>
 
       <div className="flex-1 space-y-2 overflow-y-auto overflow-x-hidden pt-3">
-        {filtered.length === 0 ? (
+        {feedItems.length === 0 ? (
           <div className="flex h-56 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.07] text-center">
             <Activity className="h-8 w-8 text-slate-700" />
             <div className="mt-3 text-xs font-medium text-slate-400">Сигналов пока нет</div>
-            <div className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-slate-600">
-              Детектор отслеживает RVOL, импульс цены и качество сигнальной свечи по топ-100 рынкам.
+            <div className="mt-1 max-w-[240px] text-[10px] leading-relaxed text-slate-600">
+              Классификатор отслеживает органические пампы, дампы, отскоки и технические откаты.
             </div>
           </div>
         ) : (
-          filtered.map((signal) => (
-            <SignalCard
-              key={signal.id}
-              signal={signal}
-              selected={selected.symbol === signal.symbol && selected.exchange === signal.exchange}
-              onClick={() => {
-                selectMarket({
-                  exchange: signal.exchange,
-                  symbol: signal.symbol,
-                  timeframe: signal.timeframe,
-                  signalId: signal.id
-                });
-                onSignalSelect?.(signal);
-              }}
-            />
-          ))
+          feedItems.map((item) =>
+            item.kind === "signal" ? (
+              <SignalCard
+                key={item.signal.id}
+                signal={item.signal}
+                selected={selected.symbol === item.signal.symbol && selected.exchange === item.signal.exchange}
+                onClick={() => {
+                  selectMarket({
+                    exchange: item.signal.exchange,
+                    symbol: item.signal.symbol,
+                    timeframe: item.signal.timeframe,
+                    signalId: item.signal.id
+                  });
+                  onSignalSelect?.(item.signal);
+                }}
+              />
+            ) : (
+              <MarketEventCard
+                key={item.event.id}
+                event={item.event}
+                onClick={() => {
+                  selectMarket({
+                    exchange: item.event.exchange,
+                    symbol: item.event.symbol,
+                    timeframe: filters.timeframe,
+                    signalId: undefined
+                  });
+                  onSignalSelect?.(item.event);
+                }}
+              />
+            )
+          )
         )}
       </div>
     </div>

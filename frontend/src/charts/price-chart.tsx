@@ -15,6 +15,7 @@ import { Badge } from "../components-ui/badge";
 import { SegmentedControl } from "../components-ui/segmented-control";
 import { apiGet } from "../lib/api";
 import { formatPrice } from "../lib/format";
+import { filterVisibleSignals, strategyPresentation } from "../lib/strategy";
 import { useTerminalStore } from "../stores/terminal-store";
 import type { Candle, SignalStrategy, Timeframe } from "../types";
 import {
@@ -85,12 +86,6 @@ const strategyIndicatorFlags: Record<SignalStrategy, Partial<IndicatorFlags>> = 
   liquidation_reversal: { rsi: true, ema: true, bollinger: true }
 };
 
-const strategyMarkerLabels: Record<SignalStrategy, string> = {
-  smc_sniper: "SMC",
-  bollinger_breakout: "BREAKOUT",
-  liquidation_reversal: "REVERSAL"
-};
-
 const formatRatio = (ratio: number): string => {
   if (ratio === 0) return "0.0";
   if (ratio === 1) return "1.0";
@@ -122,27 +117,33 @@ export function PriceChart() {
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
   const selected = useTerminalStore((state) => state.selected);
   const signals = useTerminalStore((state) => state.signals);
+  const activeStrategies = useTerminalStore((state) => state.activeStrategies);
   const selectMarket = useTerminalStore((state) => state.selectMarket);
+
+  const visibleSignals = useMemo(
+    () => filterVisibleSignals(signals, activeStrategies),
+    [signals, activeStrategies]
+  );
 
   const activeSignal = useMemo(
     () =>
       (selected.signalId
-        ? signals.find((signal) => signal.id === selected.signalId)
+        ? visibleSignals.find((signal) => signal.id === selected.signalId)
         : undefined) ??
-      signals.find(
+      visibleSignals.find(
         (signal) =>
           signal.symbol === selected.symbol &&
           signal.exchange === selected.exchange &&
           signal.timeframe === selected.timeframe &&
           signal.status === "active"
       ) ??
-      signals.find(
+      visibleSignals.find(
         (signal) =>
           signal.symbol === selected.symbol &&
           signal.exchange === selected.exchange &&
           signal.timeframe === selected.timeframe
       ),
-    [signals, selected]
+    [visibleSignals, selected]
   );
 
   useEffect(() => {
@@ -286,7 +287,7 @@ export function PriceChart() {
         color: candle.close >= candle.open ? "rgba(36,199,139,.28)" : "rgba(240,82,82,.28)"
       }))
     );
-    const markers: SeriesMarker<UTCTimestamp>[] = signals
+    const markers: SeriesMarker<UTCTimestamp>[] = visibleSignals
       .filter(
         (signal) =>
           signal.symbol === selected.symbol &&
@@ -299,12 +300,12 @@ export function PriceChart() {
         position: signal.type === "dump" ? ("aboveBar" as const) : ("belowBar" as const),
         color: signal.type === "dump" ? "#f05252" : "#24c78b",
         shape: signal.type === "dump" ? ("arrowDown" as const) : ("arrowUp" as const),
-        text: strategyMarkerLabels[signal.strategy]
+        text: strategyPresentation[signal.strategy].markerLabel
       }))
       .sort((left, right) => Number(left.time) - Number(right.time));
     candleSeriesRef.current.setMarkers(markers);
     chartRef.current?.timeScale().fitContent();
-  }, [candles, signals, selected]);
+  }, [candles, visibleSignals, selected]);
 
   useEffect(() => {
     const chart = chartRef.current;
