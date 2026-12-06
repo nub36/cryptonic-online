@@ -51,6 +51,26 @@ interface SmcSetup {
   confirmationWickRatio: number;
 }
 
+export interface SmcTargetPlan {
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  breakevenStop: number;
+  beOffsetDelta: number;
+  riskReward: { tp1: number; tp2: number; tp3: number };
+  targetAllocation: { tp1: number; tp2: number; tp3: number };
+  targetSources: {
+    tp1: "eq_pool" | "swing" | "risk_floor";
+    tp2: "opposing_order_block" | "senior_fvg" | "risk_target";
+    tp3: "impulse_projection";
+  };
+  structuralTargets: {
+    tp1RawPrice?: number;
+    tp2RawPrice?: number;
+    tp3RawPrice: number;
+  };
+}
+
 export interface SignalCandidate {
   exchange: ExchangeName;
   symbol: string;
@@ -265,6 +285,192 @@ function findSmcSetup(
   };
 }
 
+function clampNumber(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function findPivotValues(
+  candles: readonly Candle[],
+  side: "high" | "low",
+  currentIndex: number,
+  pivotBars = 2
+): Array<{ price: number; time: number; index: number }> {
+  const values: Array<{ price: number; time: number; index: number }> = [];
+  const end = Math.min(currentIndex - pivotBars, candles.length - 1 - pivotBars);
+  for (let index = pivotBars; index <= end; index += 1) {
+    const window = candles.slice(index - pivotBars, index + pivotBars + 1);
+    const price = candles[index][side];
+    const isPivot = side === "high"
+      ? window.every((candle) => price >= candle.high)
+      : window.every((candle) => price <= candle.low);
+    if (isPivot) values.push({ price, time: candles[index].time, index });
+  }
+  return values;
+}
+
+function detectEqualLiquidityTargets(
+  candles: readonly Candle[],
+  direction: StrategyDirection,
+  currentIndex: number,
+  atr: number,
+  entryPrice: number
+): Array<{ price: number; source: "eq_pool" }> {
+  const side = direction === "long" ? "high" : "low";
+  const kind = direction === "long" ? "EQH" : "EQL";
+  const pivots = findPivotValues(candles, side, currentIndex);
+  const tolerance = Math.max(atr * 0.12, entryPrice * 0.0005);
+  const targets: Array<{ price: number; source: "eq_pool" }> = [];
+  for (let firstIndex = 0; firstIndex < pivots.length - 1; firstIndex += 1) {
+    for (let secondIndex = firstIndex + 1; secondIndex < pivots.length; secondIndex += 1) {
+      const first = pivots[firstIndex];
+      const second = pivots[secondIndex];
+      if (Math.abs(first.price - second.price) > tolerance) continue;
+      const poolPrice = (first.price + second.price) / 2;
+      const afterSecond = candles.slice(second.index + 1);
+      const swept = afterSecond.some((candle) =>
+        kind === "EQH"
+          ? candle.high > poolPrice + tolerance && candle.close < poolPrice
+          : candle.low < poolPrice - tolerance && candle.close > poolPrice
+      );
+      if (!swept) targets.push({ price: poolPrice, source: "eq_pool" });
+      break;
+    }
+  }
+  return targets;
+}
+
+function calculateTakerDominance(candles: readonly Candle[]): number {
+  const window = candles.slice(-10);
+  if (window.length === 0) return 0.5;
+  const marked = window.filter((candle) =>
+    typeof candle.quoteVolume === "number" &&
+    candle.quoteVolume > 0 &&
+    typeof candle.takerBuyQuoteVolume === "number"
+  );
+  if (marked.length > 0) {
+    const quoteVolume = marked.reduce((sum, candle) => sum + (candle.quoteVolume ?? 0), 0);
+    const buyVolume = marked.reduce((sum, candle) => sum + (candle.takerBuyQuoteVolume ?? 0), 0);
+    return quoteVolume > 0 ? clampNumber(buyVolume / quoteVolume, 0, 1) : 0.5;
+  }
+  const ratios = window.map((candle) => {
+    const range = candle.high - candle.low;
+    return range > 0 ? clampNumber((candle.close - candle.low) / range, 0, 1) : 0.5;
+  });
+  return ratios.reduce((sum, value) => sum + value, 0) / ratios.length;
+}
+
+function readMetadataNumber(metadata: Record<string, unknown>, key: string): number | undefined {
+  const value = metadata[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function calculateSmcTargetPlan(
+  candles: readonly Candle[],
+  direction: StrategyDirection,
+  entryPrice: number,
+  riskDistance: number,
+  atr: number,
+  setup: SmcSetup
+): SmcTargetPlan {
+  const sign = direction === "long" ? 1 : -1;
+  const currentIndex = candles.length - 1;
+  const tp1Candidates = [
+    ...findPivotValues(candles, direction === "long" ? "high" : "low", currentIndex)
+      .map((point) => ({ price: point.price, source: "swing" as const })),
+    ...detectEqualLiquidityTargets(candles, direction, currentIndex, atr, entryPrice)
+  ].filter((candidate) =>
+    direction === "long" ? candidate.price > entryPrice : candidate.price < entryPrice
+  );
+  const nearestTp1 = tp1Candidates.sort((left, right) =>
+    Math.abs(left.price - entryPrice) - Math.abs(right.price - entryPrice)
+  )[0];
+  const rawTp1Reward = nearestTp1 ? Math.abs(nearestTp1.price - entryPrice) / riskDistance : 0;
+  const tp1Reward = nearestTp1
+    ? rawTp1Reward < 1.5 ? 1.8 : clampNumber(rawTp1Reward, 1.5, 2.8)
+    : 1.8;
+  const tp1 = entryPrice + sign * riskDistance * tp1Reward;
+
+  const opposingDirection: StrategyDirection = direction === "long" ? "short" : "long";
+  const targetZones = [
+    findRecentOrderBlock(candles, currentIndex, opposingDirection, 60),
+    findRecentFairValueGap(candles, currentIndex, opposingDirection, 60)
+  ].filter((zone): zone is StrategyZone => Boolean(zone));
+  const targetCandidates = targetZones.map((zone) => ({
+    zone,
+    price: direction === "long" ? zone.high : zone.low
+  })).filter((candidate) =>
+    direction === "long" ? candidate.price > entryPrice : candidate.price < entryPrice
+  );
+  const desiredTp2 = entryPrice + sign * riskDistance * 3.25;
+  const tp2Candidate = targetCandidates.sort((left, right) =>
+    Math.abs(left.price - desiredTp2) - Math.abs(right.price - desiredTp2)
+  )[0];
+  const tp2Reward = tp2Candidate
+    ? clampNumber(Math.abs(tp2Candidate.price - entryPrice) / riskDistance, 3, 3.5)
+    : 3.25;
+  const tp2 = entryPrice + sign * riskDistance * tp2Reward;
+
+  const impulseProjection = direction === "long"
+    ? entryPrice + setup.impulseHigh - setup.impulseLow
+    : entryPrice - (setup.impulseHigh - setup.impulseLow);
+  const projectedTp3Reward = Math.abs(impulseProjection - entryPrice) / riskDistance;
+  const tp3Reward = clampNumber(
+    Number.isFinite(projectedTp3Reward) && projectedTp3Reward > 0 ? projectedTp3Reward : 4.75,
+    4.5,
+    5
+  );
+  const tp3 = entryPrice + sign * riskDistance * tp3Reward;
+  const beOffsetDelta = Math.max(atr * 0.05, entryPrice * 0.0001);
+  return {
+    tp1,
+    tp2,
+    tp3,
+    breakevenStop: entryPrice + sign * beOffsetDelta,
+    beOffsetDelta,
+    riskReward: { tp1: tp1Reward, tp2: tp2Reward, tp3: tp3Reward },
+    targetAllocation: { tp1: 40, tp2: 40, tp3: 20 },
+    targetSources: {
+      tp1: nearestTp1?.source ?? "risk_floor",
+      tp2: tp2Candidate?.zone.source === "order_block"
+        ? "opposing_order_block"
+        : tp2Candidate ? "senior_fvg" : "risk_target",
+      tp3: "impulse_projection"
+    },
+    structuralTargets: {
+      tp1RawPrice: nearestTp1?.price,
+      tp2RawPrice: tp2Candidate?.price,
+      tp3RawPrice: impulseProjection
+    }
+  };
+}
+
+export function selectSmcDirectionalCandidate(
+  candidates: readonly SignalCandidate[],
+  mode: TradingMode,
+  btcTrend: BtcTrend
+): SignalCandidate | undefined {
+  if (candidates.length === 0) return undefined;
+  const ranked = candidates.map((candidate) => {
+    const metadata = candidate.metadata;
+    const takerDominance = readMetadataNumber(metadata, "takerDominance") ?? 0.5;
+    const recency = readMetadataNumber(metadata, "setupRecency") ?? 0;
+    const btcAlignment = mode === "swing" && (
+      (candidate.type === "pump" && btcTrend === "bullish") ||
+      (candidate.type === "dump" && btcTrend === "bearish")
+    ) ? 1 : 0;
+    return { candidate, takerDominance, recency, btcAlignment };
+  });
+  ranked.sort((left, right) => {
+    if (right.candidate.confidence !== left.candidate.confidence) {
+      return right.candidate.confidence - left.candidate.confidence;
+    }
+    if (right.btcAlignment !== left.btcAlignment) return right.btcAlignment - left.btcAlignment;
+    if (right.takerDominance !== left.takerDominance) return right.takerDominance - left.takerDominance;
+    return right.recency - left.recency;
+  });
+  return ranked[0]?.candidate;
+}
+
 export class SignalEngine {
   private readonly cooldowns = new Map<string, number>();
 
@@ -367,82 +573,97 @@ export class SignalEngine {
   ): SignalCandidate | undefined {
     const longSetup = findSmcSetup(candles, "long");
     const shortSetup = findSmcSetup(candles, "short");
-    const direction: StrategyDirection | undefined = longSetup ? "long" : shortSetup ? "short" : undefined;
-    const setup = direction === "long" ? longSetup : shortSetup;
-    if (!direction || !setup) return undefined;
-
-    const signalCandle = candles.at(-1)!;
-    const entryPrice = signalCandle.close;
-    const atr = calculateAtr(candles, 14);
-    const bufferedBoundary = direction === "long"
-      ? setup.orderBlock.low * 0.998
-      : setup.orderBlock.high * 1.002;
-    const boundaryRisk = direction === "long"
-      ? entryPrice - bufferedBoundary
-      : bufferedBoundary - entryPrice;
-    const riskDistance = Math.max(boundaryRisk, atr * 1.2, entryPrice * 0.0005);
-    const sign = direction === "long" ? 1 : -1;
-    const stopLoss = entryPrice - sign * riskDistance;
-    const tp1 = entryPrice + sign * riskDistance * 2.5;
-    const tp2 = entryPrice + sign * riskDistance * 4;
-    const rvol = calculateCurrentVolumeRatio(candles, 30);
-    const candleBodyRatio = calculateCandleBodyRatio(signalCandle);
-    const liquidationVolume60s = direction === "long"
-      ? context.liquidationVolume60s.short
-      : context.liquidationVolume60s.long;
-    const fibCenter = (setup.fibonacciLow + setup.fibonacciHigh) / 2;
-    const fibDistance = Math.abs(entryPrice - fibCenter);
-    const fibPrecision = 1 - clamp(
-      fibDistance / Math.max(Number.EPSILON, setup.fibonacciHigh - setup.fibonacciLow),
-      0,
-      1
+    const directionalSetups = [
+      { direction: "long" as const, setup: longSetup },
+      { direction: "short" as const, setup: shortSetup }
+    ].filter((entry): entry is { direction: StrategyDirection; setup: SmcSetup } =>
+      entry.setup !== undefined
     );
-    const confidence = Math.min(
-      99,
-      Math.round(
-        52 +
-        fibPrecision * 18 +
-        (setup.touchesOrderBlock && setup.touchesFairValueGap ? 10 : 5) +
-        setup.confirmationWickRatio * 10 +
-        (liquidationVolume60s >= 30_000 ? 8 : 0)
-      )
-    );
+    const takerBuyRatio = calculateTakerDominance(candles);
+    const candidates = directionalSetups.map(({ direction, setup }) => {
+      const signalCandle = candles.at(-1)!;
+      const entryPrice = signalCandle.close;
+      const atr = calculateAtr(candles, 14);
+      const bufferedBoundary = direction === "long"
+        ? setup.orderBlock.low * 0.998
+        : setup.orderBlock.high * 1.002;
+      const boundaryRisk = direction === "long"
+        ? entryPrice - bufferedBoundary
+        : bufferedBoundary - entryPrice;
+      const riskDistance = Math.max(boundaryRisk, atr * 1.2, entryPrice * 0.0005);
+      const sign = direction === "long" ? 1 : -1;
+      const stopLoss = entryPrice - sign * riskDistance;
+      const targetPlan = calculateSmcTargetPlan(candles, direction, entryPrice, riskDistance, atr, setup);
+      const rvol = calculateCurrentVolumeRatio(candles, 30);
+      const candleBodyRatio = calculateCandleBodyRatio(signalCandle);
+      const liquidationVolume60s = direction === "long"
+        ? context.liquidationVolume60s.short
+        : context.liquidationVolume60s.long;
+      const directionalTakerDominance = direction === "long" ? takerBuyRatio : 1 - takerBuyRatio;
+      const fibCenter = (setup.fibonacciLow + setup.fibonacciHigh) / 2;
+      const fibDistance = Math.abs(entryPrice - fibCenter);
+      const fibPrecision = 1 - clamp(
+        fibDistance / Math.max(Number.EPSILON, setup.fibonacciHigh - setup.fibonacciLow),
+        0,
+        1
+      );
+      const confidence = Math.min(
+        99,
+        Math.round(
+          52 +
+          fibPrecision * 18 +
+          (setup.touchesOrderBlock && setup.touchesFairValueGap ? 10 : 5) +
+          setup.confirmationWickRatio * 10 +
+          (liquidationVolume60s >= 30_000 ? 8 : 0) +
+          Math.max(0, directionalTakerDominance - 0.5) * 10
+        )
+      );
 
-    return this.buildCandidate({
-      exchange,
-      symbol,
-      timeframe,
-      type: direction === "long" ? "pump" : "dump",
-      direction: direction === "long" ? "pump" : "dump",
-      detectorType: "volume_price",
-      strategy: "smc_sniper",
-      confidence,
-      entryPrice,
-      stopLoss,
-      tp1,
-      tp2,
-      atr,
-      rvol,
-      candleBodyRatio,
-      btcTrend: context.btcTrend,
-      liquidationVolume60s,
-      priceChangePercent: ((entryPrice - setup.impulseLow) / setup.impulseLow) * 100,
-      metadata: {
-        strategyLabel: strategyLabels.smc_sniper,
-        riskReward: { tp1: 2.5, tp2: 4 },
-        atrMultiplier: 1.2,
-        stopBufferPercent: 0.2,
-        orderBlock: setup.orderBlock,
-        fairValueGap: setup.fairValueGap,
-        fibonacciZone: { low: setup.fibonacciLow, high: setup.fibonacciHigh },
-        retracementRatio: round(setup.retracementRatio, 4),
-        touchesOrderBlock: setup.touchesOrderBlock,
-        touchesFairValueGap: setup.touchesFairValueGap,
-        confirmationWickRatio: round(setup.confirmationWickRatio, 4),
-        positionManagement: "close_50_percent_at_tp1",
-        liquidationSynergy: liquidationVolume60s >= 30_000
-      }
+      return this.buildCandidate({
+        exchange,
+        symbol,
+        timeframe,
+        type: direction === "long" ? "pump" : "dump",
+        direction: direction === "long" ? "pump" : "dump",
+        detectorType: "volume_price",
+        strategy: "smc_sniper",
+        confidence,
+        entryPrice,
+        stopLoss,
+        tp1: targetPlan.tp1,
+        tp2: targetPlan.tp2,
+        tp3: targetPlan.tp3,
+        atr,
+        rvol,
+        candleBodyRatio,
+        btcTrend: context.btcTrend,
+        liquidationVolume60s,
+        priceChangePercent: ((entryPrice - setup.impulseLow) / setup.impulseLow) * 100,
+        metadata: {
+          strategyLabel: strategyLabels.smc_sniper,
+          riskReward: targetPlan.riskReward,
+          targetAllocation: targetPlan.targetAllocation,
+          targetSources: targetPlan.targetSources,
+          structuralTargets: targetPlan.structuralTargets,
+          breakevenStop: round(targetPlan.breakevenStop, 8),
+          beOffsetDelta: round(targetPlan.beOffsetDelta, 8),
+          atrMultiplier: 1.2,
+          stopBufferPercent: 0.2,
+          orderBlock: setup.orderBlock,
+          fairValueGap: setup.fairValueGap,
+          fibonacciZone: { low: setup.fibonacciLow, high: setup.fibonacciHigh },
+          retracementRatio: round(setup.retracementRatio, 4),
+          touchesOrderBlock: setup.touchesOrderBlock,
+          touchesFairValueGap: setup.touchesFairValueGap,
+          confirmationWickRatio: round(setup.confirmationWickRatio, 4),
+          positionManagement: "close_40_percent_at_tp1_close_40_percent_at_tp2_runner_20_percent",
+          liquidationSynergy: liquidationVolume60s >= 30_000,
+          takerDominance: round(directionalTakerDominance, 4),
+          setupRecency: setup.orderBlock.startIndex
+        }
+      });
     });
+    return selectSmcDirectionalCandidate(candidates, this.settings.mode, context.btcTrend);
   }
 
   private findMinMaxLiquidityCandidate(

@@ -5,7 +5,8 @@ import {
   calculateFibonacciLevels,
   calculateRsiSeries,
   findFairValueGaps,
-  findOrderBlocks
+  findOrderBlocks,
+  findSmcSignalZones
 } from "../src/charts/chart-analytics";
 import type { Candle } from "../src/types";
 
@@ -141,5 +142,36 @@ describe("chart analytics", () => {
     expect(levels[0]?.price).toBe(90);
     expect(levels.find((level) => level.ratio === 0.618)?.price).toBeCloseTo(102.36, 5);
     expect(levels.at(-1)?.price).toBe(110);
+  });
+
+  it("uses SMC signal metadata coordinates instead of recomputing chart zones", () => {
+    const candles = Array.from({ length: 4 }, (_, index) => candle(index));
+    const zones = findSmcSignalZones({
+      id: "smc-1",
+      type: "pump",
+      metadata: {
+        orderBlock: { low: 98.2, high: 99.4, startTime: candles[1].time },
+        fairValueGap: { low: 100.2, high: 100.8, startTime: candles[2].time }
+      }
+    }, candles);
+
+    expect(zones).toHaveLength(2);
+    expect(zones[0]).toMatchObject({
+      id: "signal-smc-1-order_block",
+      source: "order_block",
+      kind: "bullish",
+      low: 98.2,
+      high: 99.4,
+      startTime: candles[1].time,
+      endTime: candles[3].time
+    });
+    expect(zones[1]).toMatchObject({
+      id: "signal-smc-1-fvg",
+      source: "fvg",
+      kind: "bullish",
+      low: 100.2,
+      high: 100.8,
+      startTime: candles[2].time
+    });
   });
 });

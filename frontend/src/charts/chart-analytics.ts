@@ -1,4 +1,4 @@
-import type { Candle } from "../types";
+import type { Candle, TradingSignal } from "../types";
 
 export interface IndicatorPoint {
   time: number;
@@ -28,6 +28,50 @@ export interface MarketZone {
 export interface FibonacciLevel {
   ratio: number;
   price: number;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function metadataRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+export function findSmcSignalZones(
+  signal: Pick<TradingSignal, "id" | "metadata" | "type">,
+  candles: readonly Candle[]
+): MarketZone[] {
+  const firstTime = candles[0]?.time ?? 0;
+  const lastTime = candles.at(-1)?.time ?? firstTime;
+  const kind: MarketZoneKind = signal.type === "dump" ? "bearish" : "bullish";
+  const zones: MarketZone[] = [];
+  const addZone = (
+    value: unknown,
+    source: "order_block" | "fvg",
+    label: string
+  ): void => {
+    const zone = metadataRecord(value);
+    const low = finiteNumber(zone?.low);
+    const high = finiteNumber(zone?.high);
+    const startTime = finiteNumber(zone?.startTime);
+    if (!zone || low === undefined || high === undefined || startTime === undefined || high < low) return;
+    zones.push({
+      id: `signal-${signal.id}-${source}`,
+      source,
+      kind,
+      label,
+      startTime,
+      endTime: lastTime,
+      low,
+      high
+    });
+  };
+  addZone(signal.metadata.orderBlock, "order_block", kind === "bullish" ? "SIGNAL BULL OB" : "SIGNAL BEAR OB");
+  addZone(signal.metadata.fairValueGap, "fvg", kind === "bullish" ? "SIGNAL BULL FVG" : "SIGNAL BEAR FVG");
+  return zones;
 }
 
 const average = (values: readonly number[]): number =>

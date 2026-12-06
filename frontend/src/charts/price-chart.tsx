@@ -33,6 +33,7 @@ import {
   calculateFibonacciLevels,
   calculateRsiSeries,
   findFairValueGaps,
+  findSmcSignalZones,
   findOrderBlocks,
   type MarketZone
 } from "./chart-analytics";
@@ -186,9 +187,18 @@ export function PriceChart() {
 
   const marketZones = useMemo(() => {
     const zones: MarketZone[] = [];
-    if (indicatorFlags.orderBlocks) zones.push(...findOrderBlocks(safeCandles));
-    if (indicatorFlags.fvg) zones.push(...findFairValueGaps(safeCandles));
-    if (indicatorFlags.minMax && minMaxDetails) {
+    const isSmcSignal = activeSignal?.strategy === "smc_sniper";
+    if (activeSignal?.strategy === "smc_sniper") {
+      zones.push(
+        ...findSmcSignalZones(activeSignal, safeCandles).filter((zone) =>
+          zone.source === "order_block" ? indicatorFlags.orderBlocks : indicatorFlags.fvg
+        )
+      );
+    } else {
+      if (indicatorFlags.orderBlocks) zones.push(...findOrderBlocks(safeCandles));
+      if (indicatorFlags.fvg) zones.push(...findFairValueGaps(safeCandles));
+    }
+    if (!isSmcSignal && indicatorFlags.minMax && minMaxDetails) {
       const firstTime = safeCandles[0]?.time ?? 0;
       const lastTime = safeCandles.at(-1)?.time ?? firstTime;
       if (minMaxDetails.zone) {
@@ -229,7 +239,7 @@ export function PriceChart() {
       }
     }
     return zones;
-  }, [safeCandles, indicatorFlags.orderBlocks, indicatorFlags.fvg, indicatorFlags.minMax, minMaxDetails]);
+  }, [activeSignal, safeCandles, indicatorFlags.orderBlocks, indicatorFlags.fvg, indicatorFlags.minMax, minMaxDetails]);
 
   const zoneRenderModels = useMemo<ZoneRenderModel[]>(() => {
     const candleIndexByTime = new Map(safeCandles.map((candle, index) => [candle.time, index]));

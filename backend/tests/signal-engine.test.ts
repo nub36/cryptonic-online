@@ -6,12 +6,18 @@ import {
   calculateRsi,
   calculateWickRatio
 } from "../src/signal-engine/indicators.js";
-import { SignalEngine } from "../src/signal-engine/signal-engine.js";
+import {
+  SignalEngine,
+  selectSmcDirectionalCandidate,
+  type SignalCandidate
+} from "../src/signal-engine/signal-engine.js";
+import { resolveSignalLifecycle } from "../src/signal-engine/signal-lifecycle.js";
 import type {
   Candle,
   SignalContext,
   TerminalSettings,
-  TradingMode
+  TradingMode,
+  TradingSignal
 } from "../src/types.js";
 
 function settings(overrides: Partial<TerminalSettings> = {}): TerminalSettings {
@@ -134,6 +140,77 @@ function context(
   };
 }
 
+function candidateFixture(overrides: Partial<SignalCandidate> = {}): SignalCandidate {
+  return {
+    exchange: "binance",
+    symbol: "BTC/USDT",
+    timeframe: "5m",
+    mode: "scalp",
+    direction: "pump",
+    type: "pump",
+    detectorType: "volume_price",
+    strategy: "smc_sniper",
+    priority: "normal",
+    confidence: 80,
+    entryPrice: 100,
+    stopLoss: 95,
+    tp1: 105,
+    tp2: 110,
+    tp3: 115,
+    atr: 5,
+    rvol: 3,
+    volumeRatio: 3,
+    candleBodyRatio: 80,
+    btcTrend: "neutral",
+    liquidationVolume60s: 0,
+    maePercent: 0,
+    mfePercent: 0,
+    durationMinutes: 0,
+    expiresAt: 0,
+    priceChangePercent: 0,
+    metadata: {},
+    ...overrides
+  };
+}
+
+function signalFixture(overrides: Partial<TradingSignal> = {}): TradingSignal {
+  return {
+    id: "signal-1",
+    createdAt: Date.now() - 60_000,
+    updatedAt: Date.now() - 60_000,
+    exchange: "binance",
+    symbol: "BTC/USDT",
+    timeframe: "5m",
+    mode: "scalp",
+    direction: "pump",
+    type: "pump",
+    detectorType: "volume_price",
+    strategy: "smc_sniper",
+    priority: "normal",
+    confidence: 90,
+    entryPrice: 100,
+    stopLoss: 95,
+    tp1: 105,
+    tp2: 110,
+    tp3: 115,
+    atr: 5,
+    rvol: 3,
+    volumeRatio: 3,
+    candleBodyRatio: 80,
+    btcTrend: "neutral",
+    liquidationVolume60s: 0,
+    maePercent: 0,
+    mfePercent: 0,
+    durationMinutes: 0,
+    expiresAt: Date.now() + 60_000,
+    priceChangePercent: 0,
+    status: "active",
+    tpHit: 0,
+    metadata: { breakevenStop: 100.1 },
+    ...overrides
+  };
+}
+
 describe("signal strategies", () => {
   it("confirms SMC Sniper with OB, FVG, Fibonacci pullback and exact reward targets", () => {
     const onSignal = vi.fn();
@@ -145,16 +222,23 @@ describe("signal strategies", () => {
     expect(signal?.type).toBe("pump");
     expect(signal?.metadata).toMatchObject({
       touchesFairValueGap: true,
-      positionManagement: "close_50_percent_at_tp1"
+      positionManagement: "close_40_percent_at_tp1_close_40_percent_at_tp2_runner_20_percent",
+      targetAllocation: { tp1: 40, tp2: 40, tp3: 20 }
     });
     expect(
       signal?.metadata.touchesOrderBlock === true ||
       signal?.metadata.touchesFairValueGap === true
     ).toBe(true);
     const risk = signal!.entryPrice - signal!.stopLoss;
-    expect((signal!.tp1 - signal!.entryPrice) / risk).toBeCloseTo(2.5, 5);
-    expect((signal!.tp2 - signal!.entryPrice) / risk).toBeCloseTo(4, 5);
-    expect(signal!.tp3).toBe(signal!.tp2);
+    expect((signal!.tp1 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(1.5);
+    expect((signal!.tp1 - signal!.entryPrice) / risk).toBeLessThanOrEqual(2.8);
+    expect((signal!.tp2 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(3);
+    expect((signal!.tp2 - signal!.entryPrice) / risk).toBeLessThanOrEqual(3.5);
+    expect((signal!.tp3 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(4.499999);
+    expect((signal!.tp3 - signal!.entryPrice) / risk).toBeLessThanOrEqual(5);
+    expect(signal!.tp3).toBeGreaterThan(signal!.tp2);
+    expect(signal!.metadata.targetSources).toMatchObject({ tp3: "impulse_projection" });
+    expect(signal!.metadata.breakevenStop).toBeGreaterThan(signal!.entryPrice);
   });
 
   it("mirrors SMC Sniper rules for bearish setups", () => {
@@ -164,8 +248,61 @@ describe("signal strategies", () => {
     expect(signal?.strategy).toBe("smc_sniper");
     expect(signal?.type).toBe("dump");
     const risk = signal!.stopLoss - signal!.entryPrice;
-    expect((signal!.entryPrice - signal!.tp1) / risk).toBeCloseTo(2.5, 5);
-    expect((signal!.entryPrice - signal!.tp2) / risk).toBeCloseTo(4, 5);
+    expect((signal!.entryPrice - signal!.tp1) / risk).toBeGreaterThanOrEqual(1.5);
+    expect((signal!.entryPrice - signal!.tp1) / risk).toBeLessThanOrEqual(2.8);
+    expect((signal!.entryPrice - signal!.tp2) / risk).toBeGreaterThanOrEqual(2.999999);
+    expect((signal!.entryPrice - signal!.tp2) / risk).toBeLessThanOrEqual(3.5);
+    expect((signal!.entryPrice - signal!.tp3) / risk).toBeGreaterThanOrEqual(4.499999);
+    expect((signal!.entryPrice - signal!.tp3) / risk).toBeLessThanOrEqual(5);
+    expect(signal!.metadata.breakevenStop).toBeLessThan(signal!.entryPrice);
+  });
+
+  it("uses SMC confidence first and resolves equal confidence with BTC or taker flow", () => {
+    const lowerConfidence = candidateFixture({
+      type: "pump",
+      direction: "pump",
+      confidence: 79,
+      metadata: { takerDominance: 0.9 }
+    });
+    const higherConfidence = candidateFixture({
+      type: "dump",
+      direction: "dump",
+      confidence: 80,
+      metadata: { takerDominance: 0.1 }
+    });
+    expect(
+      selectSmcDirectionalCandidate([lowerConfidence, higherConfidence], "scalp", "neutral")?.type
+    ).toBe("dump");
+
+    const long = candidateFixture({
+      type: "pump",
+      direction: "pump",
+      confidence: 80,
+      metadata: { takerDominance: 0.55 }
+    });
+    const short = candidateFixture({
+      type: "dump",
+      direction: "dump",
+      confidence: 80,
+      metadata: { takerDominance: 0.75 }
+    });
+    expect(selectSmcDirectionalCandidate([long, short], "scalp", "neutral")?.type).toBe("dump");
+    expect(selectSmcDirectionalCandidate([long, short], "swing", "bullish")?.type).toBe("pump");
+  });
+
+  it("protects SMC breakeven at TP1 or 1.5R and exposes the BE stop", () => {
+    const atTp1 = resolveSignalLifecycle(signalFixture(), 106);
+    expect(atTp1.status).toBe("breakeven_protected");
+    expect(atTp1.stopLoss).toBeCloseTo(100.1, 8);
+    expect(atTp1.tpHit).toBe(1);
+
+    const atRiskTarget = resolveSignalLifecycle(
+      signalFixture({ tp1: 108, metadata: { breakevenStop: 100.25 } }),
+      107.5
+    );
+    expect(atRiskTarget.status).toBe("breakeven_protected");
+    expect(atRiskTarget.stopLoss).toBeCloseTo(100.25, 8);
+    expect(atRiskTarget.tpHit).toBe(0);
   });
 
   it("confirms Bollinger Breakout after squeeze with RVOL and dense candle", () => {
