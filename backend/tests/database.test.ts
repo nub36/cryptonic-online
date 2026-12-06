@@ -169,15 +169,67 @@ describe("terminal database", () => {
     database.insertLiquidation({
       id: "liq-1",
       createdAt: Date.now(),
+      timestamp: Date.now(),
       exchange: "binance",
       symbol: "BTC/USDT",
       side: "long",
       price: 100_000,
       quantity: 1,
-      notionalUsdt: 100_000
+      qty: 1,
+      notionalUsdt: 100_000,
+      usdValue: 100_000
     });
     expect(JSON.parse(database.getSetting("test")!)).toEqual({ enabled: true });
-    expect(database.listLiquidations()).toHaveLength(1);
+    const stored = database.listLiquidations();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({
+      symbol: "BTC/USDT",
+      qty: 1,
+      usdValue: 100_000
+    });
+    database.close();
+  });
+
+  it("keeps the newest 500 liquidations and filters by USD value", () => {
+    const database = new TerminalDatabase(":memory:");
+    for (let index = 0; index < 510; index += 1) {
+      database.insertLiquidation({
+        id: `liq-${index}`,
+        createdAt: 1_000 + index,
+        timestamp: 1_000 + index,
+        exchange: "Binance Futures",
+        symbol: "BTC/USDT",
+        side: index % 2 === 0 ? "long" : "short",
+        price: 100_000,
+        quantity: 1,
+        qty: 1,
+        notionalUsdt: index < 5 ? 1_000 : 10_000,
+        usdValue: index < 5 ? 1_000 : 10_000
+      });
+    }
+    const all = database.listLiquidations({ limit: 500, minUsd: 0 });
+    expect(all).toHaveLength(500);
+    expect(all[0]?.id).toBe("liq-509");
+    expect(database.listLiquidations({ limit: 500, minUsd: 5_000 })).toHaveLength(500);
+    database.close();
+  });
+
+  it("stores, lists and deactivates web push subscriptions", () => {
+    const database = new TerminalDatabase(":memory:");
+    const subscription = {
+      endpoint: "https://push.example.test/sub-1",
+      expirationTime: null,
+      keys: { p256dh: "public-key", auth: "auth-secret" }
+    };
+    database.upsertPushSubscription(subscription);
+    database.upsertPushSubscription({
+      ...subscription,
+      keys: { p256dh: "rotated-key", auth: "rotated-auth" }
+    });
+    expect(database.listPushSubscriptions()).toHaveLength(1);
+    expect(database.listPushSubscriptions()[0]?.keys.p256dh).toBe("rotated-key");
+    database.removePushSubscription(subscription.endpoint);
+    expect(database.listPushSubscriptions()).toHaveLength(0);
     database.close();
   });
 });

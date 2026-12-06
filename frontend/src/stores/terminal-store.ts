@@ -132,7 +132,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     })),
   setLiquidations: (liquidations) => set({ liquidations }),
   addLiquidation: (liquidation) =>
-    set((state) => ({ liquidations: [liquidation, ...state.liquidations].slice(0, 250) })),
+    set((state) => ({
+      liquidations: [
+        liquidation,
+        ...state.liquidations.filter((item) => item.id !== liquidation.id)
+      ].slice(0, 500)
+    })),
   setStats: (stats) => set({ stats }),
   setSettings: (settings) => set({ settings }),
   setStrategyEnabled: (strategy, enabled) =>

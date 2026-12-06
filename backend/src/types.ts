@@ -77,12 +77,24 @@ export interface TradingSignal {
 export interface LiquidationEvent {
   id: string;
   createdAt: number;
+  timestamp: number;
   exchange: string;
   symbol: string;
   side: "long" | "short";
   price: number;
   quantity: number;
+  qty: number;
   notionalUsdt: number;
+  usdValue: number;
+}
+
+export interface WebPushSubscription {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
 }
 
 export type MarketEventType =

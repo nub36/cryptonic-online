@@ -7,7 +7,8 @@ import type {
   SignalExportFilters,
   SignalStats,
   SignalStatus,
-  TradingSignal
+  TradingSignal,
+  WebPushSubscription
 } from "../types.js";
 import { round } from "../utils.js";
 
@@ -69,6 +70,39 @@ type LifecyclePatch = {
   maePercent?: number;
   mfePercent?: number;
   durationMinutes?: number;
+};
+
+type LiquidationRow = {
+  id: string;
+  symbol: string;
+  exchange: string;
+  side: string;
+  price: number;
+  qty?: number;
+  usd_value?: number;
+  timestamp?: number;
+  quantity?: number;
+  notional_usdt?: number;
+  created_at?: number;
+};
+
+type LiquidationQueryOptions = {
+  limit?: number;
+  symbol?: string;
+  exchange?: string;
+  minUsd?: number;
+};
+
+type PushSubscriptionRow = {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  expiration_time: number | null;
+  subscription_json: string;
+  created_at: number;
+  updated_at: number;
+  active: number;
 };
 
 const migrationColumns: Record<string, string> = {
@@ -364,16 +398,38 @@ export class TerminalDatabase {
   }
 
   insertLiquidation(event: LiquidationEvent): void {
+    const timestamp = event.timestamp ?? event.createdAt;
+    const qty = event.qty ?? event.quantity;
+    const usdValue = event.usdValue ?? event.notionalUsdt;
     this.database
       .prepare(
         `INSERT OR IGNORE INTO liquidations
-          (id, created_at, exchange, symbol, side, price, quantity, notional_usdt)
-         VALUES (@id, @createdAt, @exchange, @symbol, @side, @price, @quantity, @notionalUsdt)`
+          (id, symbol, exchange, side, price, qty, usd_value, timestamp)
+         VALUES (@id, @symbol, @exchange, @side, @price, @qty, @usdValue, @timestamp)`
       )
-      .run(event);
+      .run({
+        id: event.id,
+        symbol: event.symbol,
+        exchange: event.exchange,
+        side: event.side.toUpperCase(),
+        price: event.price,
+        qty,
+        usdValue,
+        timestamp
+      });
+    this.database
+      .prepare(
+        `DELETE FROM liquidations
+         WHERE id NOT IN (
+           SELECT id FROM liquidations
+           ORDER BY timestamp DESC, id DESC
+           LIMIT 500
+         )`
+      )
+      .run();
   }
 
-  listLiquidations(options: { limit?: number; symbol?: string; exchange?: string } = {}): LiquidationEvent[] {
+  listLiquidations(options: LiquidationQueryOptions = {}): LiquidationEvent[] {
     const conditions: string[] = [];
     const params: Record<string, unknown> = { limit: Math.min(options.limit ?? 100, 500) };
     if (options.symbol) {
@@ -384,25 +440,66 @@ export class TerminalDatabase {
       conditions.push("exchange = @exchange");
       params.exchange = options.exchange;
     }
+    if (options.minUsd !== undefined) {
+      conditions.push("usd_value >= @minUsd");
+      params.minUsd = options.minUsd;
+    }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.database
-      .prepare(`SELECT * FROM liquidations ${where} ORDER BY created_at DESC LIMIT @limit`)
-      .all(params) as Array<
-      Omit<LiquidationEvent, "createdAt" | "notionalUsdt"> & {
-        created_at: number;
-        notional_usdt: number;
+      .prepare(`SELECT * FROM liquidations ${where} ORDER BY timestamp DESC, id DESC LIMIT @limit`)
+      .all(params) as LiquidationRow[];
+    return rows.map((row) => this.mapLiquidation(row));
+  }
+
+  upsertPushSubscription(subscription: WebPushSubscription): void {
+    const now = Date.now();
+    this.database
+      .prepare(
+        `INSERT INTO push_subscriptions
+          (id, endpoint, p256dh, auth, expiration_time, subscription_json, created_at, updated_at, active)
+         VALUES (@id, @endpoint, @p256dh, @auth, @expirationTime, @subscriptionJson, @now, @now, 1)
+         ON CONFLICT(endpoint) DO UPDATE SET
+           p256dh = excluded.p256dh,
+           auth = excluded.auth,
+           expiration_time = excluded.expiration_time,
+           subscription_json = excluded.subscription_json,
+           updated_at = excluded.updated_at,
+           active = 1`
+      )
+      .run({
+        id: crypto.randomUUID(),
+        endpoint: subscription.endpoint,
+        p256dh: subscription.keys.p256dh,
+        auth: subscription.keys.auth,
+        expirationTime: subscription.expirationTime ?? null,
+        subscriptionJson: JSON.stringify(subscription),
+        now
+      });
+  }
+
+  removePushSubscription(endpoint: string): void {
+    this.database
+      .prepare("UPDATE push_subscriptions SET active = 0, updated_at = ? WHERE endpoint = ?")
+      .run(Date.now(), endpoint);
+  }
+
+  listPushSubscriptions(): WebPushSubscription[] {
+    const rows = this.database
+      .prepare(
+        `SELECT * FROM push_subscriptions
+         WHERE active = 1
+         ORDER BY updated_at DESC`
+      )
+      .all() as PushSubscriptionRow[];
+    return rows.flatMap((row) => {
+      try {
+        const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
+        return subscription.endpoint ? [subscription] : [];
+      } catch {
+        this.removePushSubscription(row.endpoint);
+        return [];
       }
-    >;
-    return rows.map((row) => ({
-      id: row.id,
-      createdAt: row.created_at,
-      exchange: row.exchange,
-      symbol: row.symbol,
-      side: row.side,
-      price: row.price,
-      quantity: row.quantity,
-      notionalUsdt: row.notional_usdt
-    }));
+    });
   }
 
   getSetting(key: string): string | undefined {
@@ -426,6 +523,7 @@ export class TerminalDatabase {
   }
 
   private migrate(): void {
+    this.migrateLiquidations();
     const existing = new Set(
       (this.database.prepare("PRAGMA table_info(signals)").all() as Array<{ name: string }>).map(
         (column) => column.name
@@ -480,6 +578,65 @@ export class TerminalDatabase {
     );
   }
 
+  private migrateLiquidations(): void {
+    const existing = new Set(
+      (this.database.prepare("PRAGMA table_info(liquidations)").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+    );
+    const columns: Record<string, string> = {
+      qty: "REAL NOT NULL DEFAULT 0",
+      usd_value: "REAL NOT NULL DEFAULT 0",
+      timestamp: "INTEGER NOT NULL DEFAULT 0"
+    };
+    for (const [column, definition] of Object.entries(columns)) {
+      if (!existing.has(column)) {
+        this.database.exec(`ALTER TABLE liquidations ADD COLUMN ${column} ${definition}`);
+      }
+    }
+    if (existing.has("created_at")) {
+      this.database.exec(
+        `UPDATE liquidations
+         SET timestamp = COALESCE(NULLIF(timestamp, 0), created_at)
+         WHERE timestamp = 0`
+      );
+    }
+    if (existing.has("quantity")) {
+      this.database.exec(
+        `UPDATE liquidations
+         SET qty = COALESCE(NULLIF(qty, 0), quantity)
+         WHERE qty = 0`
+      );
+    }
+    if (existing.has("notional_usdt")) {
+      this.database.exec(
+        `UPDATE liquidations
+         SET usd_value = COALESCE(NULLIF(usd_value, 0), notional_usdt)
+         WHERE usd_value = 0`
+      );
+    }
+    this.database.exec(
+      `UPDATE liquidations
+       SET side = UPPER(side),
+           timestamp = COALESCE(NULLIF(timestamp, 0), strftime('%s', 'now') * 1000)
+       WHERE side != UPPER(side) OR timestamp = 0`
+    );
+    this.database.exec(
+      `CREATE INDEX IF NOT EXISTS idx_liquidations_timestamp ON liquidations(timestamp DESC)`
+    );
+    this.database.exec(
+      `CREATE INDEX IF NOT EXISTS idx_liquidations_symbol ON liquidations(symbol, timestamp DESC)`
+    );
+    this.database.exec(
+      `DELETE FROM liquidations
+       WHERE id NOT IN (
+         SELECT id FROM liquidations
+         ORDER BY timestamp DESC, id DESC
+         LIMIT 500
+       )`
+    );
+  }
+
   private mapSignal(row: SignalRow): TradingSignal {
     return {
       id: row.id,
@@ -516,6 +673,25 @@ export class TerminalDatabase {
       status: row.status,
       tpHit: row.tp_hit,
       metadata: JSON.parse(row.metadata) as Record<string, unknown>
+    };
+  }
+
+  private mapLiquidation(row: LiquidationRow): LiquidationEvent {
+    const timestamp = row.timestamp ?? row.created_at ?? 0;
+    const quantity = row.qty ?? row.quantity ?? 0;
+    const usdValue = row.usd_value ?? row.notional_usdt ?? 0;
+    return {
+      id: row.id,
+      createdAt: timestamp,
+      timestamp,
+      exchange: row.exchange,
+      symbol: row.symbol,
+      side: row.side.toLowerCase() === "short" ? "short" : "long",
+      price: row.price,
+      quantity,
+      qty: quantity,
+      notionalUsdt: usdValue,
+      usdValue
     };
   }
 }

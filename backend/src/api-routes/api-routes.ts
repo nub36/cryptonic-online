@@ -7,7 +7,8 @@ import type {
   ExchangeName,
   SignalExportFilters,
   SignalStatus,
-  TradingMode
+  TradingMode,
+  WebPushSubscription
 } from "../types.js";
 
 const exchanges = ["binance", "kucoin", "gateio", "bingx"] as const;
@@ -68,6 +69,32 @@ const candleQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(120)
 });
 
+const liquidationQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  min_usd: z.coerce.number().min(0).default(5_000),
+  symbol: z.string().min(1).optional(),
+  exchange: z.string().min(1).optional()
+});
+
+const pushSubscriptionSchema = z.object({
+  endpoint: z.string().url(),
+  expirationTime: z.number().int().nullable().optional(),
+  keys: z.object({
+    p256dh: z.string().min(1),
+    auth: z.string().min(1)
+  })
+});
+
+const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().url()
+});
+
+type PushApi = {
+  getPublicKey: () => string;
+  subscribe: (subscription: WebPushSubscription) => void;
+  unsubscribe: (endpoint: string) => void;
+};
+
 function httpError(statusCode: number, message: string): Error {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -102,7 +129,8 @@ export function registerApiRoutes(
   database: TerminalDatabase,
   marketData: MarketDataService,
   settingsService: SettingsService,
-  onSettingsUpdate?: (settings: ReturnType<SettingsService["get"]>) => void
+  onSettingsUpdate?: (settings: ReturnType<SettingsService["get"]>) => void,
+  pushApi?: PushApi
 ): void {
   app.get("/api/health", async () => ({
     status: "ok",
@@ -183,14 +211,34 @@ export function registerApiRoutes(
   }));
 
   app.get("/api/liquidations", async (request) => {
-    const query = request.query as Record<string, string | undefined>;
+    const query = liquidationQuerySchema.parse(request.query);
     return {
       data: database.listLiquidations({
-        limit: query.limit ? Number(query.limit) : 100,
+        limit: query.limit,
+        minUsd: query.min_usd,
         symbol: query.symbol,
         exchange: query.exchange
       })
     };
+  });
+
+  app.get("/api/push/vapid-public-key", () => {
+    if (!pushApi) throw httpError(503, "Web Push is unavailable");
+    return { data: { publicKey: pushApi.getPublicKey() } };
+  });
+
+  app.post("/api/push/subscribe", (request) => {
+    if (!pushApi) throw httpError(503, "Web Push is unavailable");
+    const subscription = pushSubscriptionSchema.parse(request.body);
+    pushApi.subscribe(subscription);
+    return { data: { enabled: true } };
+  });
+
+  app.post("/api/push/unsubscribe", (request) => {
+    if (!pushApi) throw httpError(503, "Web Push is unavailable");
+    const { endpoint } = pushUnsubscribeSchema.parse(request.body);
+    pushApi.unsubscribe(endpoint);
+    return { data: { enabled: false } };
   });
 
   app.get("/api/settings", async () => ({ data: settingsService.get() }));

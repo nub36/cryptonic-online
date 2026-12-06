@@ -41,17 +41,28 @@ CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy, created_at 
 
 CREATE TABLE IF NOT EXISTS liquidations (
   id TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL,
-  exchange TEXT NOT NULL,
   symbol TEXT NOT NULL,
-  side TEXT NOT NULL,
+  exchange TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('LONG', 'SHORT')),
   price REAL NOT NULL,
-  quantity REAL NOT NULL,
-  notional_usdt REAL NOT NULL
+  qty REAL NOT NULL,
+  usd_value REAL NOT NULL,
+  timestamp INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_liquidations_created_at ON liquidations(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_liquidations_symbol ON liquidations(symbol, created_at DESC);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  expiration_time INTEGER,
+  subscription_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_active ON push_subscriptions(active, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,

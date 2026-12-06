@@ -54,7 +54,7 @@ export class LiquidationTracker {
   private connectBinance(): void {
     this.connect(
       "binance",
-      "wss://fstream.binance.com/stream?streams=!forceOrder@arr",
+      "wss://fstream.binance.com/ws/!forceOrder@arr",
       (payload) => {
         const records = Array.isArray(payload.data) ? payload.data : [payload.data];
         for (const record of records as Array<Record<string, any>>) {
@@ -62,7 +62,7 @@ export class LiquidationTracker {
           const price = Number(order.ap ?? order.p);
           const quantity = Number(order.z ?? order.q);
           this.accept({
-            exchange: "binance",
+            exchange: "Binance Futures",
             symbol: this.normalizeSymbol(String(order.s ?? "")),
             side: String(order.S).toUpperCase() === "SELL" ? "long" : "short",
             price,
@@ -81,7 +81,7 @@ export class LiquidationTracker {
         const data = Array.isArray(payload.data) ? payload.data : [payload.data];
         for (const item of data as Array<Record<string, any>>) {
           this.accept({
-            exchange: "bybit",
+            exchange: "Bybit Futures",
             symbol: this.normalizeSymbol(String(item.symbol ?? payload.topic?.split(".")[1] ?? "")),
             side: String(item.side).toUpperCase() === "SELL" ? "long" : "short",
             price: Number(item.price),
@@ -102,7 +102,7 @@ export class LiquidationTracker {
           const details = Array.isArray(item.details) ? item.details : [item];
           for (const detail of details as Array<Record<string, any>>) {
             this.accept({
-              exchange: "okx",
+              exchange: "OKX Futures",
               symbol: this.normalizeSymbol(String(detail.instId ?? item.instId ?? "")),
               side: String(detail.posSide ?? detail.side).toUpperCase() === "LONG" ? "long" : "short",
               price: Number(detail.bkPx ?? detail.price),
@@ -160,24 +160,28 @@ export class LiquidationTracker {
     if (
       !symbol ||
       !Number.isFinite(notionalUsdt) ||
-      notionalUsdt < this.options.minLiquidationUsdt ||
-      (this.allowedSymbols.size > 0 && !this.allowedSymbols.has(symbol))
+      notionalUsdt < 5_000
     ) {
       return;
     }
     const event: LiquidationEvent = {
       id: randomUUID(),
       createdAt: Date.now(),
+      timestamp: Date.now(),
       exchange: input.exchange,
       symbol,
       side: input.side,
       price: round(input.price, 8),
       quantity: round(input.quantity, 8),
-      notionalUsdt
+      qty: round(input.quantity, 8),
+      notionalUsdt,
+      usdValue: notionalUsdt
     };
     this.database.insertLiquidation(event);
     this.onEvent(event);
-    this.detectCascade(event);
+    if (notionalUsdt >= this.options.minLiquidationUsdt) {
+      this.detectCascade(event);
+    }
   }
 
   private detectCascade(event: LiquidationEvent): void {

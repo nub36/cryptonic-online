@@ -27,6 +27,23 @@ export async function apiPatch<T>(path: string, payload: unknown): Promise<T> {
   return body.data;
 }
 
+export async function apiPost<T>(path: string, payload: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `Request failed: ${response.status}`);
+  }
+  const body = (await response.json()) as { data: T };
+  return body.data;
+}
+
 export async function apiDownload(path: string, fallbackFilename: string): Promise<void> {
   const response = await fetch(path, { headers: { Accept: "text/csv" } });
   if (!response.ok) {

@@ -84,6 +84,32 @@ describe("signal API", () => {
         createdAt: Date.parse("2026-02-02T12:00:00.000Z")
       })
     );
+    database.insertLiquidation({
+      id: "liquidation-small",
+      createdAt: 1_000,
+      timestamp: 1_000,
+      exchange: "Binance Futures",
+      symbol: "BTC/USDT",
+      side: "long",
+      price: 100_000,
+      quantity: 0.1,
+      qty: 0.1,
+      notionalUsdt: 10_000,
+      usdValue: 10_000
+    });
+    database.insertLiquidation({
+      id: "liquidation-whale",
+      createdAt: 2_000,
+      timestamp: 2_000,
+      exchange: "Binance Futures",
+      symbol: "ETH/USDT",
+      side: "short",
+      price: 4_000,
+      quantity: 10,
+      qty: 10,
+      notionalUsdt: 40_000,
+      usdValue: 40_000
+    });
 
     const marketData = {
       listMarkets: () => [],
@@ -98,8 +124,26 @@ describe("signal API", () => {
         }
       ]
     } as unknown as MarketDataService;
+    let subscribedEndpoint: string | undefined;
+    let unsubscribedEndpoint: string | undefined;
+    const pushApi = {
+      getPublicKey: () => "test-vapid-public-key",
+      subscribe: (subscription: { endpoint: string }) => {
+        subscribedEndpoint = subscription.endpoint;
+      },
+      unsubscribe: (endpoint: string) => {
+        unsubscribedEndpoint = endpoint;
+      }
+    };
     const app = Fastify();
-    registerApiRoutes(app, database, marketData, new SettingsService(settings(), database));
+    registerApiRoutes(
+      app,
+      database,
+      marketData,
+      new SettingsService(settings(), database),
+      undefined,
+      pushApi
+    );
     cleanup.push(async () => {
       await app.close();
       database.close();
@@ -120,6 +164,44 @@ describe("signal API", () => {
       url: "/api/candles?exchange=binance&symbol=PEPE%2FUSDT&timeframe=1m"
     });
     expect(legacyCandlesResponse.statusCode).toBe(200);
+
+    const liquidationsResponse = await app.inject({
+      method: "GET",
+      url: "/api/liquidations?limit=10&min_usd=25000"
+    });
+    expect(liquidationsResponse.statusCode).toBe(200);
+    expect(liquidationsResponse.json()).toMatchObject({
+      data: [{ id: "liquidation-whale", usdValue: 40_000, exchange: "Binance Futures" }]
+    });
+
+    const publicKeyResponse = await app.inject({
+      method: "GET",
+      url: "/api/push/vapid-public-key"
+    });
+    expect(publicKeyResponse.statusCode).toBe(200);
+    expect(publicKeyResponse.json()).toEqual({
+      data: { publicKey: "test-vapid-public-key" }
+    });
+
+    const subscribeResponse = await app.inject({
+      method: "POST",
+      url: "/api/push/subscribe",
+      payload: {
+        endpoint: "https://push.example.test/sub-1",
+        expirationTime: null,
+        keys: { p256dh: "public", auth: "auth" }
+      }
+    });
+    expect(subscribeResponse.statusCode).toBe(200);
+    expect(subscribedEndpoint).toBe("https://push.example.test/sub-1");
+
+    const unsubscribeResponse = await app.inject({
+      method: "POST",
+      url: "/api/push/unsubscribe",
+      payload: { endpoint: "https://push.example.test/sub-1" }
+    });
+    expect(unsubscribeResponse.statusCode).toBe(200);
+    expect(unsubscribedEndpoint).toBe("https://push.example.test/sub-1");
 
     const exportResponse = await app.inject({
       method: "GET",

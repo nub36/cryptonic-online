@@ -5,6 +5,7 @@ import { useTerminalStore } from "../stores/terminal-store";
 import type { ExchangeName, TerminalSettings, Timeframe, TradingMode } from "../types";
 import { Button } from "./button";
 import { Modal } from "./modal";
+import { PushNotificationControl } from "./push-notification-control";
 import { SegmentedControl } from "./segmented-control";
 import { StrategyToggles } from "./strategy-toggles";
 
@@ -207,6 +208,11 @@ export function SettingsModal() {
           {numberField("Tracked symbols", "maxTrackedSymbols", "top")}
           {numberField("Cascade threshold", "liquidationCascadeCount", "events")}
           {numberField("Cascade window", "liquidationCascadeWindowSeconds", "sec")}
+        </section>
+
+        <section>
+          <div className="mb-3 text-xs font-semibold text-white">Системные уведомления</div>
+          <PushNotificationControl />
         </section>
 
         <div className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">

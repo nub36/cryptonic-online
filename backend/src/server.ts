@@ -7,6 +7,7 @@ import { TerminalDatabase } from "./database/database.js";
 import { ExchangeManager } from "./exchange-connectors/exchange-manager.js";
 import { LiquidationTracker } from "./liquidation-tracker/liquidation-tracker.js";
 import { MarketDataService } from "./market-data/market-data-service.js";
+import { PushNotifier } from "./services/push-notifier.js";
 import { SignalEngine } from "./signal-engine/signal-engine.js";
 import { SettingsService } from "./settings-service.js";
 import type { TerminalSettings, TradingSignal } from "./types.js";
@@ -42,6 +43,7 @@ const defaultSettings: TerminalSettings = {
 };
 const settingsService = new SettingsService(defaultSettings, database);
 const exchangeManager = new ExchangeManager(settingsService.get().enabledExchanges);
+const pushNotifier = new PushNotifier(database, config.webPush);
 const realtimeServer = new RealtimeServer(app.server);
 let signalSink: (signal: TradingSignal) => void = () => undefined;
 const signalEngine = new SignalEngine(settingsService.get(), (signal) => signalSink(signal));
@@ -52,7 +54,10 @@ const marketData = new MarketDataService(
   settingsService,
   (event) => realtimeServer.broadcast(event)
 );
-signalSink = (signal) => marketData.registerSignal(signal);
+signalSink = (signal) => {
+  marketData.registerSignal(signal);
+  void pushNotifier.notifySignal(signal);
+};
 const liquidationTracker = new LiquidationTracker(
   database,
   {
@@ -61,14 +66,24 @@ const liquidationTracker = new LiquidationTracker(
     cascadeWindowSeconds: settingsService.get().liquidationCascadeWindowSeconds,
     streams: config.liquidations
   },
-  (event) => marketData.handleLiquidation(event),
+  (event) => {
+    marketData.handleLiquidation(event);
+    void pushNotifier.notifyLiquidation(event);
+  },
   (event, count, notional) => marketData.handleLiquidationCascade(event, count, notional)
 );
 
 marketData.setAllowedSymbolHook((symbols) => liquidationTracker.setAllowedSymbols(symbols));
-registerApiRoutes(app, database, marketData, settingsService, (settings) => {
-  signalEngine.updateSettings(settings);
-});
+registerApiRoutes(
+  app,
+  database,
+  marketData,
+  settingsService,
+  (settings) => {
+    signalEngine.updateSettings(settings);
+  },
+  pushNotifier
+);
 
 app.setErrorHandler((error, _request, reply) => {
   const failure = error as { statusCode?: number; message?: string };

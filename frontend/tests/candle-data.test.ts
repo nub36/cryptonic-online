@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getPriceScaleFormat, sanitizeCandles } from "../src/lib/candle-data";
-import { formatPrice } from "../src/lib/format";
+import { formatPrice, formatRelativeTime } from "../src/lib/format";
 import type { Candle } from "../src/types";
 
 function candle(overrides: Partial<Candle> = {}): Candle {
@@ -37,5 +37,6 @@ describe("candle chart data", () => {
     expect(formatPrice(0.123456)).toBe("0.1235");
     expect(formatPrice(12.345)).toBe("12.35");
     expect(formatPrice(1234.5)).toBe("1,234.50");
+    expect(formatRelativeTime(1_000, 16_000)).toBe("15 сек назад");
   });
 });

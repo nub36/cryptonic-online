@@ -25,7 +25,12 @@ const envSchema = z.object({
   ENABLE_BYBIT_LIQUIDATIONS: booleanish.default(false),
   ENABLE_OKX_LIQUIDATIONS: booleanish.default(false),
   LIQUIDATION_CASCADE_COUNT: z.coerce.number().int().min(2).default(5),
-  LIQUIDATION_CASCADE_WINDOW_SECONDS: z.coerce.number().int().min(5).default(60)
+  LIQUIDATION_CASCADE_WINDOW_SECONDS: z.coerce.number().int().min(5).default(60),
+  VAPID_PUBLIC_KEY: z.string().trim().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().trim().min(1).optional(),
+  VAPID_SUBJECT: z.string().trim().min(1).default("mailto:deploy@cryptonic.online"),
+  PUSH_MIN_LIQ_USD: z.coerce.number().min(0).default(50_000),
+  SITE_URL: z.string().trim().url().default("https://cryptonic.online")
 });
 
 const env = envSchema.parse(process.env);
@@ -45,5 +50,12 @@ export const config = {
     binance: env.ENABLE_BINANCE_LIQUIDATIONS,
     bybit: env.ENABLE_BYBIT_LIQUIDATIONS,
     okx: env.ENABLE_OKX_LIQUIDATIONS
+  },
+  webPush: {
+    vapidPublicKey: env.VAPID_PUBLIC_KEY,
+    vapidPrivateKey: env.VAPID_PRIVATE_KEY,
+    vapidSubject: env.VAPID_SUBJECT,
+    minLiquidationUsd: env.PUSH_MIN_LIQ_USD,
+    siteUrl: env.SITE_URL
   }
 } as const;
