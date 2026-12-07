@@ -101,6 +101,48 @@ export interface SignalCandidate {
   metadata: Record<string, unknown>;
 }
 
+const MIN_SIGNAL_CONFIDENCE = 80;
+const MIN_SIGNAL_RVOL = 2.2;
+const MIN_REVERSAL_LIQUIDATION_USDT = 20_000;
+
+export function isHtfTrendCompatible(
+  type: TradingSignal["type"],
+  context: SignalContext
+): boolean {
+  const htf = context.htf;
+  if (!htf || !Number.isFinite(htf.price) || !Number.isFinite(htf.ema200)) return false;
+  return type === "pump" ? htf.price > htf.ema200 : htf.price < htf.ema200;
+}
+
+export function calculateAntiNoiseRiskDistance(
+  structuralDistance: number,
+  entryPrice: number,
+  atr: number
+): number {
+  return Math.max(
+    Math.abs(structuralDistance) + Math.abs(entryPrice) * 0.0035,
+    Math.abs(atr) * 1.8,
+    Math.abs(entryPrice) * 0.008
+  );
+}
+
+function opposingLiquidationVolume(
+  context: SignalContext,
+  type: TradingSignal["type"]
+): number {
+  const volumes = context.liquidationVolume180s ?? context.liquidationVolume60s;
+  return type === "pump" ? volumes.short : volumes.long;
+}
+
+function isReversalOrSweepCandidate(candidate: SignalCandidate): boolean {
+  if (candidate.strategy === "liquidation_reversal") return true;
+  if (candidate.strategy !== "min_max_liquidity_ob") return false;
+  const setup = candidate.metadata.setup;
+  if (typeof setup !== "object" || setup === null || Array.isArray(setup)) return false;
+  const setupRecord = setup as Record<string, unknown>;
+  return setupRecord.mode === "reversal" || setupRecord.swept === true;
+}
+
 const modeRules = {
   scalp: {
     timeframes: ["1m", "5m"],
@@ -483,6 +525,12 @@ export class SignalEngine {
     this.settings = settings;
   }
 
+  banSymbol(symbol: string, minutes = 240): void {
+    const now = Date.now();
+    const until = now + minutes * 60_000;
+    this.cooldowns.set(symbol, Math.max(this.cooldowns.get(symbol) ?? 0, until));
+  }
+
   processCandles(
     exchange: ExchangeName,
     symbol: string,
@@ -509,10 +557,15 @@ export class SignalEngine {
       candles,
       context
     );
-    return candidate ? this.emitCandidate(candidate) : undefined;
+    return candidate && this.isCandidateEligible(candidate, context)
+      ? this.emitCandidate(candidate)
+      : undefined;
   }
 
   private emitCandidate(candidate: SignalCandidate): TradingSignal | undefined {
+    if (candidate.confidence < MIN_SIGNAL_CONFIDENCE || candidate.rvol < MIN_SIGNAL_RVOL) {
+      return undefined;
+    }
     if (!this.claimCooldown(candidate.symbol)) return undefined;
     const now = Date.now();
     const signal: TradingSignal = {
@@ -552,6 +605,7 @@ export class SignalEngine {
     ].filter(
       (candidate): candidate is SignalCandidate =>
         candidate !== undefined &&
+        this.isCandidateEligible(candidate, signalContext) &&
         this.isBtcContextCompatible(symbol, candidate.type, signalContext)
     );
 
@@ -562,6 +616,18 @@ export class SignalEngine {
         left.confidence - priorityWeight[left.priority]
       );
     })[0];
+  }
+
+  private isCandidateEligible(candidate: SignalCandidate, context: SignalContext): boolean {
+    if (candidate.confidence < MIN_SIGNAL_CONFIDENCE || candidate.rvol < MIN_SIGNAL_RVOL) return false;
+    if (!isHtfTrendCompatible(candidate.type, context)) return false;
+    if (
+      isReversalOrSweepCandidate(candidate) &&
+      opposingLiquidationVolume(context, candidate.type) < MIN_REVERSAL_LIQUIDATION_USDT
+    ) {
+      return false;
+    }
+    return true;
   }
 
   private findSmcSniperCandidate(
@@ -584,13 +650,10 @@ export class SignalEngine {
       const signalCandle = candles.at(-1)!;
       const entryPrice = signalCandle.close;
       const atr = calculateAtr(candles, 14);
-      const bufferedBoundary = direction === "long"
-        ? setup.orderBlock.low * 0.998
-        : setup.orderBlock.high * 1.002;
-      const boundaryRisk = direction === "long"
-        ? entryPrice - bufferedBoundary
-        : bufferedBoundary - entryPrice;
-      const riskDistance = Math.max(boundaryRisk, atr * 1.2, entryPrice * 0.0005);
+      const structuralDistance = direction === "long"
+        ? entryPrice - setup.orderBlock.low
+        : setup.orderBlock.high - entryPrice;
+      const riskDistance = calculateAntiNoiseRiskDistance(structuralDistance, entryPrice, atr);
       const sign = direction === "long" ? 1 : -1;
       const stopLoss = entryPrice - sign * riskDistance;
       const targetPlan = calculateSmcTargetPlan(candles, direction, entryPrice, riskDistance, atr, setup);
@@ -647,8 +710,10 @@ export class SignalEngine {
           structuralTargets: targetPlan.structuralTargets,
           breakevenStop: round(targetPlan.breakevenStop, 8),
           beOffsetDelta: round(targetPlan.beOffsetDelta, 8),
-          atrMultiplier: 1.2,
-          stopBufferPercent: 0.2,
+          atrMultiplier: 1.8,
+          stopBufferPercent: 0.35,
+          minimumStopPercent: 0.8,
+          riskDistance: round(riskDistance, 8),
           orderBlock: setup.orderBlock,
           fairValueGap: setup.fairValueGap,
           fibonacciZone: { low: setup.fibonacciLow, high: setup.fibonacciHigh },
@@ -676,6 +741,8 @@ export class SignalEngine {
     const evaluation: MinMaxEvaluation = analyzeMinMaxLiquidityOb({
       ...analysis,
       liquidationVolume60s: context.liquidationVolume60s,
+      liquidationVolume180s: context.liquidationVolume180s,
+      htf: context.htf,
       consecutiveStops: context.consecutiveStops
     });
     const trade = evaluation.trade;
@@ -770,7 +837,11 @@ export class SignalEngine {
     const type: TradingSignal["type"] = direction === "long" ? "pump" : "dump";
     const entryPrice = signalCandle.close;
     const atr = calculateAtr(candles, 14);
-    const riskDistance = Math.max(Math.abs(entryPrice - band.middle), atr * 1.5);
+    const riskDistance = calculateAntiNoiseRiskDistance(
+      Math.abs(entryPrice - band.middle),
+      entryPrice,
+      atr
+    );
     const sign = direction === "long" ? 1 : -1;
     const stopLoss = entryPrice - sign * riskDistance;
     const tp1 = entryPrice + sign * riskDistance * 2;
@@ -810,8 +881,11 @@ export class SignalEngine {
       metadata: {
         strategyLabel: strategyLabels.bollinger_breakout,
         riskReward: { tp1: 2, tp2: 3.5 },
-        atrMultiplier: 1.5,
-        riskBasis: "max_middle_distance_or_atr",
+        atrMultiplier: 1.8,
+        stopBufferPercent: 0.35,
+        minimumStopPercent: 0.8,
+        riskDistance: round(riskDistance, 8),
+        riskBasis: "structural_distance_plus_anti_noise_buffer",
         bollinger: {
           upper: round(band.upper, 8),
           middle: round(band.middle, 8),
@@ -849,14 +923,16 @@ export class SignalEngine {
 
     const type: TradingSignal["type"] = direction === "long" ? "pump" : "dump";
     const entryPrice = signalCandle.close;
-    const stopLoss = direction === "long"
-      ? signalCandle.low * 0.998
-      : signalCandle.high * 1.002;
-    const riskDistance = Math.max(
-      direction === "long" ? entryPrice - stopLoss : stopLoss - entryPrice,
-      entryPrice * 0.0005
+    const structuralDistance = direction === "long"
+      ? entryPrice - signalCandle.low
+      : signalCandle.high - entryPrice;
+    const riskDistance = calculateAntiNoiseRiskDistance(
+      structuralDistance,
+      entryPrice,
+      calculateAtr(candles, 14)
     );
     const sign = direction === "long" ? 1 : -1;
+    const stopLoss = entryPrice - sign * riskDistance;
     const ema50 = calculateEma(candles.map((candle) => candle.close), 50);
     const tp1Targets = [ema50, band.middle].filter((target) =>
       direction === "long" ? target > entryPrice : target < entryPrice
@@ -896,7 +972,7 @@ export class SignalEngine {
       stopLoss,
       tp1,
       tp2,
-      atr: riskDistance / 1.2,
+      atr: calculateAtr(candles, 14),
       rvol: calculateCurrentVolumeRatio(candles, 20),
       candleBodyRatio: calculateCandleBodyRatio(signalCandle),
       btcTrend: context.btcTrend,
@@ -906,7 +982,9 @@ export class SignalEngine {
         strategyLabel: strategyLabels.liquidation_reversal,
         rsi14: round(rsi, 3),
         wickRatio: round(wickRatio, 4),
-        stopBufferPercent: 0.2,
+        stopBufferPercent: 0.35,
+        minimumStopPercent: 0.8,
+        riskDistance: round(riskDistance, 8),
         tp1Source,
         ema50: round(ema50, 8),
         bollingerMiddle: round(band.middle, 8),

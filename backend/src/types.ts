@@ -165,7 +165,18 @@ export interface SignalContext {
     long: number;
     short: number;
   };
+  liquidationVolume180s?: {
+    long: number;
+    short: number;
+  };
   consecutiveStops?: number;
+  htf?: HtfTrendContext;
+}
+
+export interface HtfTrendContext {
+  price: number;
+  ema200: number;
+  trend: "bullish" | "bearish" | "neutral";
 }
 
 export interface SignalExportFilters {

@@ -1,5 +1,5 @@
-import type { Candle } from "../types.js";
-import { calculateAtr } from "./indicators.js";
+import type { Candle, HtfTrendContext } from "../types.js";
+import { calculateAtr, calculateCurrentVolumeRatio } from "./indicators.js";
 
 export type MinMaxZoneKind = "MIN" | "MAX";
 export type MinMaxFsmState =
@@ -91,8 +91,10 @@ export interface MinMaxAnalysisInput {
   rangeCandles: readonly Candle[];
   executionCandles: readonly Candle[];
   liquidationVolume60s?: { long: number; short: number };
+  liquidationVolume180s?: { long: number; short: number };
   pointsDelta?: number;
   consecutiveStops?: number;
+  htf?: HtfTrendContext;
 }
 
 const round = (value: number, digits = 8): number => Number(value.toFixed(digits));
@@ -363,21 +365,26 @@ function buildTradePlan(
     setup.mode === "reversal"
       ? setup.kind === "MIN" ? "long" : "short"
       : setup.kind === "MAX" ? "long" : "short";
-  const supporting = supportingBlock(evaluation.orderBlocks, direction, entryPrice, Math.max(input.pointsDelta ?? 0, 0));
-  if (!supporting) return undefined;
   const atr = calculateAtr([...input.rangeCandles], 14);
   const pointsDelta = input.pointsDelta ?? Math.max(Math.abs(entryPrice) * 0.0005, 0);
   const bufferDelta = Math.max(pointsDelta, atr * 0.25);
+  const supporting = supportingBlock(evaluation.orderBlocks, direction, entryPrice, bufferDelta);
+  if (!supporting) return undefined;
+  const confirmedByFvg = supporting.fvgOverlap;
+  const confirmedByPool = evaluation.equalLiquidity.some((pool) =>
+    pool.price >= supporting.low - bufferDelta && pool.price <= supporting.high + bufferDelta
+  );
+  if (!confirmedByFvg && !confirmedByPool) return undefined;
   const beOffsetDelta = Math.max(pointsDelta * 0.1, atr * 0.05);
   const sign = direction === "long" ? 1 : -1;
   const sweep = detectZoneSweep(candles, zone);
   const stopBoundary = direction === "long"
     ? Math.min(sweep.extreme, supporting.low)
     : Math.max(sweep.extreme, supporting.high);
-  const minRisk = Math.max(atr * 0.2, Math.abs(entryPrice) * 0.0005);
   const riskDistance = Math.max(
-    direction === "long" ? entryPrice - stopBoundary : stopBoundary - entryPrice,
-    minRisk
+    Math.abs(entryPrice - stopBoundary) + Math.abs(entryPrice) * 0.0035,
+    Math.abs(atr) * 1.8,
+    Math.abs(entryPrice) * 0.008
   );
   const stopLoss = entryPrice - sign * riskDistance;
   const midpoint = (evaluation.zone!.price + (setup.kind === "MIN" ? evaluation.zone!.price + bufferDelta : evaluation.zone!.price - bufferDelta)) / 2;
@@ -483,6 +490,10 @@ export function analyzeMinMaxLiquidityOb(input: MinMaxAnalysisInput): MinMaxEval
   }
 
   const setupMode: "reversal" | "breakout" = breakout ? "breakout" : "reversal";
+  const direction: "long" | "short" =
+    setupMode === "reversal"
+      ? zone.kind === "MIN" ? "long" : "short"
+      : zone.kind === "MAX" ? "long" : "short";
   const liquidationVolume60s = zone.kind === "MIN"
     ? input.liquidationVolume60s?.short ?? 0
     : input.liquidationVolume60s?.long ?? 0;
@@ -517,7 +528,42 @@ export function analyzeMinMaxLiquidityOb(input: MinMaxAnalysisInput): MinMaxEval
     }
   };
 
+  const htf = input.htf;
+  const htfCompatible = Boolean(
+    htf &&
+    Number.isFinite(htf.price) &&
+    Number.isFinite(htf.ema200) &&
+    (direction === "long" ? htf.price > htf.ema200 : htf.price < htf.ema200)
+  );
+  if (!htfCompatible) {
+    return {
+      ...evaluation,
+      state: "FILTERED_SKIP",
+      reason: "Counter-trend 1H EMA200",
+      trade: undefined
+    };
+  }
   if (!hasSetup) return evaluation;
+  const rvol = calculateCurrentVolumeRatio([...input.executionCandles], 20);
+  if (rvol < 2.2) {
+    return {
+      ...evaluation,
+      state: "FILTERED_SKIP",
+      reason: "RVOL ниже 2.2",
+      trade: undefined
+    };
+  }
+  const opposingLiquidity = direction === "long"
+    ? input.liquidationVolume180s?.short ?? input.liquidationVolume60s?.short ?? 0
+    : input.liquidationVolume180s?.long ?? input.liquidationVolume60s?.long ?? 0;
+  if ((setupMode === "reversal" || sweepConfirmed) && opposingLiquidity < 20_000) {
+    return {
+      ...evaluation,
+      state: "FILTERED_SKIP",
+      reason: "Reversal/Sweep требует ликвидаций >= $20,000 за 180 секунд",
+      trade: undefined
+    };
+  }
   const trade = buildTradePlan(evaluation, evaluation.setup!, {
     ...input,
     pointsDelta

@@ -19,6 +19,25 @@ function candle(index: number, overrides: Partial<Candle> = {}): Candle {
   };
 }
 
+function breakoutFixture(lastVolume = 300) {
+  const rangeCandles = Array.from({ length: 48 }, (_, index) => candle(index));
+  rangeCandles[43] = candle(43, { open: 108, close: 107, high: 108.2, low: 106.8 });
+  rangeCandles[44] = candle(44, { open: 107.2, close: 110, high: 110.2, low: 107 });
+  rangeCandles[45] = candle(45, { open: 110, close: 112, high: 112.2, low: 109.8 });
+  rangeCandles[46] = candle(46, { open: 112, close: 112, high: 112.2, low: 111.8 });
+  rangeCandles[47] = candle(47, { open: 112, close: 112, high: 112.2, low: 111.8 });
+  const executionCandles = Array.from({ length: 21 }, (_, index) =>
+    candle(index, {
+      open: 112 + index * 0.3,
+      close: 112.3 + index * 0.3,
+      high: 112.5 + index * 0.3,
+      low: 112 + index * 0.3,
+      volume: index === 20 ? lastVolume : 100
+    })
+  );
+  return { rangeCandles, executionCandles };
+}
+
 describe("min/max liquidity and OB buffer strategy", () => {
   it("requires a sweep to reclaim the MIN level before it is considered swept", () => {
     const zone = { kind: "MIN", price: 100, low: 99, high: 101 } as const;
@@ -110,8 +129,52 @@ describe("min/max liquidity and OB buffer strategy", () => {
     const evaluation = analyzeMinMaxLiquidityOb({
       rangeCandles,
       executionCandles,
-      pointsDelta: 0.05
+      pointsDelta: 0.05,
+      htf: { price: 80, ema200: 100, trend: "bearish" }
     });
     expect(["SETUP_REVERSAL", "PRE_ALERT_MIN", "PRE_ALERT_MAX"]).toContain(evaluation.state);
+  });
+
+  it("filters Min/Max breakouts against 1H EMA200 and RVOL", () => {
+    const { rangeCandles, executionCandles } = breakoutFixture();
+    const base = {
+      rangeCandles,
+      executionCandles,
+      pointsDelta: 4,
+      htf: { price: 120, ema200: 100, trend: "bullish" as const }
+    };
+    expect(analyzeMinMaxLiquidityOb(base)).toMatchObject({
+      state: "SETUP_BREAKOUT",
+      trade: { direction: "long" }
+    });
+    expect(analyzeMinMaxLiquidityOb({
+      ...base,
+      htf: { price: 90, ema200: 100, trend: "bearish" }
+    })).toMatchObject({
+      state: "FILTERED_SKIP",
+      reason: "Counter-trend 1H EMA200"
+    });
+    expect(analyzeMinMaxLiquidityOb({
+      ...base,
+      executionCandles: breakoutFixture(100).executionCandles
+    })).toMatchObject({
+      state: "FILTERED_SKIP",
+      reason: "RVOL ниже 2.2"
+    });
+  });
+
+  it("uses structural anti-noise stop distance for Min/Max trades", () => {
+    const { rangeCandles, executionCandles } = breakoutFixture();
+    const evaluation = analyzeMinMaxLiquidityOb({
+      rangeCandles,
+      executionCandles,
+      pointsDelta: 4,
+      htf: { price: 120, ema200: 100, trend: "bullish" }
+    });
+    const trade = evaluation.trade!;
+    expect((trade.entryPrice - trade.stopLoss) / trade.entryPrice).toBeGreaterThanOrEqual(0.008);
+    expect(trade.entryPrice - trade.stopLoss).toBeGreaterThanOrEqual(
+      Math.abs(trade.entryPrice - 108) + trade.entryPrice * 0.0035
+    );
   });
 });

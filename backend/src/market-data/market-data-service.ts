@@ -6,6 +6,7 @@ import type { SettingsService } from "../settings-service.js";
 import type {
   Candle,
   ExchangeName,
+  HtfTrendContext,
   LiquidationEvent,
   MarketFilters,
   MarketSnapshot,
@@ -36,12 +37,18 @@ type LiquidationMemoryRecord = {
   notionalUsdt: number;
 };
 
+type HtfTrendCacheRecord = {
+  expiresAt: number;
+  value?: HtfTrendContext;
+};
+
 export class MarketDataService {
   private snapshots: MarketSnapshot[] = [];
   private timer?: NodeJS.Timeout;
   private refreshing = false;
   private allowedSymbolHook?: (symbols: string[]) => void;
   private readonly recentLiquidations = new Map<string, LiquidationMemoryRecord[]>();
+  private readonly htfTrendCache = new Map<string, HtfTrendCacheRecord>();
   private readonly pumpDumpClassifier = new PumpDumpClassifier();
   private readonly logger = createLogger("market-data");
 
@@ -131,6 +138,9 @@ export class MarketDataService {
       if (signal.symbol !== symbol) continue;
       const lifecycle = resolveSignalLifecycle(signal, price, now);
       if (!lifecycle.changed) continue;
+      if (signal.status !== "sl_hit" && lifecycle.status === "sl_hit") {
+        this.signalEngine.banSymbol(signal.symbol, 240);
+      }
 
       this.database.updateSignalLifecycle(signal.id, {
         status: lifecycle.status,
@@ -191,6 +201,8 @@ export class MarketDataService {
     try {
       const candles = await this.exchangeManager.getCandles(exchange, event.symbol, "5m", 120);
       const liquidationVolume60s = this.getLiquidationVolumes(event.symbol);
+      const snapshot = this.snapshots.find((candidate) => candidate.symbol === event.symbol);
+      const htf = snapshot ? await this.getHtfTrend(snapshot) : undefined;
       if (event.side === "long") {
         liquidationVolume60s.long = Math.max(liquidationVolume60s.long, cascadeNotionalUsdt);
       } else {
@@ -204,7 +216,9 @@ export class MarketDataService {
         {
           btcTrend: "neutral",
           btcChangePercent: 0,
-          liquidationVolume60s
+          liquidationVolume60s,
+          liquidationVolume180s: this.getLiquidationVolumes(event.symbol, 180_000),
+          htf
         }
       )?.id;
     } catch (error) {
@@ -254,6 +268,7 @@ export class MarketDataService {
               );
               if (candles.length > 0) {
                 this.updateSignalStatuses(candles.at(-1)!.close, snapshot.symbol);
+                const htf = await this.getHtfTrend(snapshot);
                 let minMaxAnalysis: MinMaxAnalysisInput | undefined;
                 if (timeframe === "5m") {
                   const rangeCandles = await this.exchangeManager.getCandles(
@@ -284,6 +299,8 @@ export class MarketDataService {
                   {
                     ...context,
                     liquidationVolume60s: this.getLiquidationVolumes(snapshot.symbol),
+                    liquidationVolume180s: this.getLiquidationVolumes(snapshot.symbol, 180_000),
+                    htf,
                     consecutiveStops: this.getConsecutiveStops(snapshot.symbol)
                   },
                   minMaxAnalysis
@@ -323,6 +340,33 @@ export class MarketDataService {
     } catch (error) {
       this.logger.warn("BTC context failed", String(error));
       return empty;
+    }
+  }
+
+  private async getHtfTrend(snapshot: MarketSnapshot): Promise<HtfTrendContext | undefined> {
+    const key = `${snapshot.exchange}:${snapshot.symbol}`;
+    const now = Date.now();
+    const cached = this.htfTrendCache.get(key);
+    if (cached && cached.expiresAt > now) return cached.value;
+    try {
+      const candles = await this.getCandles(snapshot.exchange, snapshot.symbol, "1h", 220);
+      if (candles.length < 200) {
+        this.htfTrendCache.set(key, { expiresAt: now + 30_000 });
+        return undefined;
+      }
+      const ema200 = calculateEma(candles.map((candle) => candle.close), 200);
+      const price = candles.at(-1)!.close;
+      const value: HtfTrendContext = {
+        price,
+        ema200,
+        trend: price > ema200 ? "bullish" : price < ema200 ? "bearish" : "neutral"
+      };
+      this.htfTrendCache.set(key, { expiresAt: now + 300_000, value });
+      return value;
+    } catch (error) {
+      this.logger.warn(`1H EMA200 lookup failed for ${snapshot.symbol}`, String(error));
+      this.htfTrendCache.set(key, { expiresAt: now + 30_000 });
+      return undefined;
     }
   }
 

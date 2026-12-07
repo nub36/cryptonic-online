@@ -7,6 +7,8 @@ import {
   calculateWickRatio
 } from "../src/signal-engine/indicators.js";
 import {
+  calculateAntiNoiseRiskDistance,
+  isHtfTrendCompatible,
   SignalEngine,
   selectSmcDirectionalCandidate,
   type SignalCandidate
@@ -72,7 +74,7 @@ function smcCandles(direction: "long" | "short" = "long"): Candle[] {
       );
     }
     candles.push(
-      candle(40, { open: 102.4, close: 103.2, high: 103.8, low: 102.2 })
+      candle(40, { open: 102.4, close: 103.2, high: 103.8, low: 102.2, volume: 300 })
     );
     return candles;
   }
@@ -96,7 +98,7 @@ function smcCandles(direction: "long" | "short" = "long"): Candle[] {
     );
   }
   candles.push(
-    candle(40, { open: 97.6, close: 96.8, high: 97.8, low: 96.2 })
+    candle(40, { open: 97.6, close: 96.8, high: 97.8, low: 96.2, volume: 300 })
   );
   return candles;
 }
@@ -104,8 +106,8 @@ function smcCandles(direction: "long" | "short" = "long"): Candle[] {
 function bollingerCandles(direction: "long" | "short" = "long"): Candle[] {
   const candles = Array.from({ length: 60 }, (_, index) => candle(index));
   candles[59] = direction === "long"
-    ? candle(59, { open: 100, close: 104, high: 104.5, low: 99.8, volume: 300 })
-    : candle(59, { open: 100, close: 96, high: 100.2, low: 95.5, volume: 300 });
+    ? candle(59, { open: 100, close: 104, high: 104.5, low: 99.8, volume: 600 })
+    : candle(59, { open: 100, close: 96, high: 100.2, low: 95.5, volume: 600 });
   return candles;
 }
 
@@ -120,8 +122,8 @@ function liquidationCandles(direction: "long" | "short" = "long"): Candle[] {
     });
   });
   candles[59] = direction === "long"
-    ? candle(59, { open: 90, close: 89.8, high: 90.2, low: 85 })
-    : candle(59, { open: 110, close: 110.2, high: 115, low: 109.8 });
+    ? candle(59, { open: 90, close: 89.8, high: 90.2, low: 85, volume: 300 })
+    : candle(59, { open: 110, close: 110.2, high: 115, low: 109.8, volume: 300 });
   return candles;
 }
 
@@ -136,6 +138,15 @@ function context(
     liquidationVolume60s: {
       long: direction === "dump" ? liquidationVolume60s : 0,
       short: direction === "pump" ? liquidationVolume60s : 0
+    },
+    liquidationVolume180s: {
+      long: direction === "dump" ? liquidationVolume60s : 0,
+      short: direction === "pump" ? liquidationVolume60s : 0
+    },
+    htf: {
+      price: direction === "pump" ? 120 : 80,
+      ema200: 100,
+      trend: direction === "pump" ? "bullish" : "bearish"
     }
   };
 }
@@ -215,7 +226,13 @@ describe("signal strategies", () => {
   it("confirms SMC Sniper with OB, FVG, Fibonacci pullback and exact reward targets", () => {
     const onSignal = vi.fn();
     const engine = new SignalEngine(settings(), onSignal);
-    const signal = engine.processCandles("binance", "BTC/USDT", "5m", smcCandles("long"));
+    const signal = engine.processCandles(
+      "binance",
+      "BTC/USDT",
+      "5m",
+      smcCandles("long"),
+      context("scalp", "pump", 30_000)
+    );
 
     expect(signal).toBeDefined();
     expect(signal?.strategy).toBe("smc_sniper");
@@ -232,7 +249,7 @@ describe("signal strategies", () => {
     const risk = signal!.entryPrice - signal!.stopLoss;
     expect((signal!.tp1 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(1.5);
     expect((signal!.tp1 - signal!.entryPrice) / risk).toBeLessThanOrEqual(2.8);
-    expect((signal!.tp2 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(3);
+    expect((signal!.tp2 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(2.999999);
     expect((signal!.tp2 - signal!.entryPrice) / risk).toBeLessThanOrEqual(3.5);
     expect((signal!.tp3 - signal!.entryPrice) / risk).toBeGreaterThanOrEqual(4.499999);
     expect((signal!.tp3 - signal!.entryPrice) / risk).toBeLessThanOrEqual(5);
@@ -243,7 +260,13 @@ describe("signal strategies", () => {
 
   it("mirrors SMC Sniper rules for bearish setups", () => {
     const engine = new SignalEngine(settings(), vi.fn());
-    const signal = engine.processCandles("binance", "BTC/USDT", "5m", smcCandles("short"));
+    const signal = engine.processCandles(
+      "binance",
+      "BTC/USDT",
+      "5m",
+      smcCandles("short"),
+      context("scalp", "dump", 30_000)
+    );
 
     expect(signal?.strategy).toBe("smc_sniper");
     expect(signal?.type).toBe("dump");
@@ -305,9 +328,101 @@ describe("signal strategies", () => {
     expect(atRiskTarget.tpHit).toBe(0);
   });
 
+  it("blocks every counter-trend setup without strict 1H EMA200 alignment", () => {
+    const engine = new SignalEngine(settings(), vi.fn());
+    const bullishSetup = bollingerCandles("long");
+    const counterTrend = {
+      ...context("scalp", "pump", 30_000),
+      htf: { price: 90, ema200: 100, trend: "bearish" as const }
+    };
+    expect(
+      engine.processCandles("binance", "ETH/USDT", "5m", bullishSetup, counterTrend)
+    ).toBeUndefined();
+    expect(isHtfTrendCompatible("pump", counterTrend)).toBe(false);
+    expect(isHtfTrendCompatible("dump", counterTrend)).toBe(true);
+  });
+
+  it("requires RVOL 2.2, confidence 80 and opposing liquidations for reversal signals", () => {
+    const lowConfidenceCandles = bollingerCandles("long");
+    lowConfidenceCandles[59] = {
+      ...lowConfidenceCandles[59],
+      volume: 300
+    };
+    const lowConfidence = new SignalEngine(settings(), vi.fn()).processCandles(
+      "binance",
+      "ETH/USDT",
+      "5m",
+      lowConfidenceCandles,
+      context("scalp", "pump")
+    );
+    expect(lowConfidence).toBeUndefined();
+
+    const reversalCandles = liquidationCandles("long");
+    const withoutOpposingLiquidity: SignalContext = {
+      btcTrend: "neutral",
+      btcChangePercent: 0,
+      liquidationVolume60s: { long: 50_000, short: 0 },
+      liquidationVolume180s: { long: 50_000, short: 0 },
+      htf: { price: 120, ema200: 100, trend: "bullish" }
+    };
+    expect(
+      new SignalEngine(settings(), vi.fn()).createLiquidationReversalSignal(
+        "binance",
+        "BTC/USDT",
+        "5m",
+        reversalCandles,
+        withoutOpposingLiquidity
+      )
+    ).toBeUndefined();
+
+    const confirmed = new SignalEngine(settings(), vi.fn()).createLiquidationReversalSignal(
+      "binance",
+      "BTC/USDT",
+      "5m",
+      reversalCandles,
+      {
+        ...withoutOpposingLiquidity,
+        liquidationVolume60s: { long: 50_000, short: 25_000 },
+        liquidationVolume180s: { long: 50_000, short: 25_000 }
+      }
+    );
+    expect(confirmed?.strategy).toBe("liquidation_reversal");
+  });
+
+  it("uses anti-noise stops and a four-hour symbol ban after stop loss", () => {
+    expect(calculateAntiNoiseRiskDistance(0, 100, 0.1)).toBeCloseTo(0.8, 8);
+    expect(calculateAntiNoiseRiskDistance(1, 100, 0.1)).toBeCloseTo(1.35, 8);
+
+    const engine = new SignalEngine(settings(), vi.fn());
+    const first = engine.processCandles(
+      "binance",
+      "ETH/USDT",
+      "5m",
+      bollingerCandles("long"),
+      context("scalp", "pump", 30_000)
+    );
+    expect((first!.entryPrice - first!.stopLoss) / first!.entryPrice).toBeGreaterThanOrEqual(0.008);
+    engine.banSymbol("ETH/USDT", 240);
+    expect(
+      engine.processCandles(
+        "binance",
+        "ETH/USDT",
+        "5m",
+        bollingerCandles("long"),
+        context("scalp", "pump", 30_000)
+      )
+    ).toBeUndefined();
+  });
+
   it("confirms Bollinger Breakout after squeeze with RVOL and dense candle", () => {
     const engine = new SignalEngine(settings(), vi.fn());
-    const signal = engine.processCandles("binance", "ETH/USDT", "5m", bollingerCandles("long"));
+    const signal = engine.processCandles(
+      "binance",
+      "ETH/USDT",
+      "5m",
+      bollingerCandles("long"),
+      context("scalp", "pump", 30_000)
+    );
 
     expect(signal?.strategy).toBe("bollinger_breakout");
     expect(signal?.type).toBe("pump");
@@ -315,7 +430,7 @@ describe("signal strategies", () => {
     expect(signal?.candleBodyRatio).toBeGreaterThanOrEqual(65);
     expect(signal?.metadata).toMatchObject({
       riskReward: { tp1: 2, tp2: 3.5 },
-      riskBasis: "max_middle_distance_or_atr"
+      riskBasis: "structural_distance_plus_anti_noise_buffer"
     });
     const risk = signal!.entryPrice - signal!.stopLoss;
     expect((signal!.tp1 - signal!.entryPrice) / risk).toBeCloseTo(2, 5);
@@ -333,7 +448,9 @@ describe("signal strategies", () => {
       {
         btcTrend: "neutral",
         btcChangePercent: 0,
-        liquidationVolume60s: { long: 50_000, short: 0 }
+        liquidationVolume60s: { long: 50_000, short: 25_000 },
+        liquidationVolume180s: { long: 50_000, short: 25_000 },
+        htf: { price: 120, ema200: 100, trend: "bullish" }
       }
     );
 
@@ -352,7 +469,8 @@ describe("signal strategies", () => {
       "binance",
       "ETH/USDT",
       "5m",
-      bollingerCandles("short")
+      bollingerCandles("short"),
+      context("scalp", "dump", 30_000)
     );
     expect(bollinger?.strategy).toBe("bollinger_breakout");
     expect(bollinger?.type).toBe("dump");
@@ -367,7 +485,9 @@ describe("signal strategies", () => {
       {
         btcTrend: "neutral",
         btcChangePercent: 0,
-        liquidationVolume60s: { long: 0, short: 50_000 }
+        liquidationVolume60s: { long: 25_000, short: 50_000 },
+        liquidationVolume180s: { long: 25_000, short: 50_000 },
+        htf: { price: 80, ema200: 100, trend: "bearish" }
       }
     );
     expect(liquidation?.strategy).toBe("liquidation_reversal");
@@ -395,7 +515,7 @@ describe("signal strategies", () => {
         "ETH/USDT",
         "15m",
         bollingerCandles("long"),
-        context("swing", "pump")
+        context("swing", "pump", 30_000)
       )
     ).toBeDefined();
   });
@@ -404,10 +524,22 @@ describe("signal strategies", () => {
     const onSignal = vi.fn();
     const engine = new SignalEngine(settings(), onSignal);
     expect(
-      engine.processCandles("binance", "BTC/USDT", "5m", bollingerCandles("long"))
+      engine.processCandles(
+        "binance",
+        "BTC/USDT",
+        "5m",
+        bollingerCandles("long"),
+        context("scalp", "pump", 30_000)
+      )
     ).toBeDefined();
     expect(
-      engine.processCandles("kucoin", "BTC/USDT", "5m", bollingerCandles("short"))
+      engine.processCandles(
+        "kucoin",
+        "BTC/USDT",
+        "5m",
+        bollingerCandles("short"),
+        context("scalp", "dump", 30_000)
+      )
     ).toBeUndefined();
     expect(onSignal).toHaveBeenCalledTimes(1);
   });
@@ -416,7 +548,7 @@ describe("signal strategies", () => {
 describe("indicators", () => {
   it("calculates current RVOL, Bollinger bands, RSI, ATR and wick ratios", () => {
     const data = bollingerCandles("long");
-    expect(calculateCurrentVolumeRatio(data, 20)).toBe(3);
+    expect(calculateCurrentVolumeRatio(data, 20)).toBe(6);
     expect(calculateBollingerSnapshot(data, data.length - 1)?.upper).toBeLessThan(104);
     expect(calculateRsi(data)).toBeGreaterThan(50);
     expect(calculateAtr(data, 14)).toBeGreaterThan(0);
