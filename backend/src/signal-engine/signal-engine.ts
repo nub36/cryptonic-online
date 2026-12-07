@@ -20,6 +20,7 @@ import {
   calculateCurrentVolumeRatio,
   calculateEma,
   calculateRsi,
+  calculateVolumeRatioAt,
   calculateWickRatio
 } from "./indicators.js";
 import {
@@ -36,6 +37,7 @@ interface StrategyZone {
   high: number;
   startTime: number;
   startIndex: number;
+  impulseRvol?: number;
 }
 
 interface SmcSetup {
@@ -101,9 +103,10 @@ export interface SignalCandidate {
   metadata: Record<string, unknown>;
 }
 
-const MIN_SIGNAL_CONFIDENCE = 80;
-const MIN_SIGNAL_RVOL = 2.2;
-const MIN_REVERSAL_LIQUIDATION_USDT = 20_000;
+const MIN_SIGNAL_CONFIDENCE = 68;
+const MIN_ENTRY_RVOL = 0.8;
+const MIN_BREAKOUT_RVOL = 2.2;
+const MIN_REVERSAL_LIQUIDATION_USDT = 10_000;
 
 export function isHtfTrendCompatible(
   type: TradingSignal["type"],
@@ -132,15 +135,6 @@ function opposingLiquidationVolume(
 ): number {
   const volumes = context.liquidationVolume180s ?? context.liquidationVolume60s;
   return type === "pump" ? volumes.short : volumes.long;
-}
-
-function isReversalOrSweepCandidate(candidate: SignalCandidate): boolean {
-  if (candidate.strategy === "liquidation_reversal") return true;
-  if (candidate.strategy !== "min_max_liquidity_ob") return false;
-  const setup = candidate.metadata.setup;
-  if (typeof setup !== "object" || setup === null || Array.isArray(setup)) return false;
-  const setupRecord = setup as Record<string, unknown>;
-  return setupRecord.mode === "reversal" || setupRecord.swept === true;
 }
 
 const modeRules = {
@@ -224,9 +218,15 @@ function findRecentOrderBlock(
         low: direction === "long" ? candidate.low : Math.min(candidate.open, candidate.close),
         high: direction === "long" ? Math.max(candidate.open, candidate.close) : candidate.high,
         startTime: candidate.time,
-        startIndex: candidateIndex
+        startIndex: candidateIndex,
+        impulseRvol: calculateVolumeRatioAt(candles, endIndex, 30)
       };
-      if (isZoneUnmitigated(candles, endIndex + 1, currentIndex - 1, direction, zone)) return zone;
+      if (
+        (zone.impulseRvol ?? 0) >= 1.8 &&
+        isZoneUnmitigated(candles, endIndex + 1, currentIndex - 1, direction, zone)
+      ) {
+        return zone;
+      }
     }
   }
   return undefined;
@@ -563,7 +563,10 @@ export class SignalEngine {
   }
 
   private emitCandidate(candidate: SignalCandidate): TradingSignal | undefined {
-    if (candidate.confidence < MIN_SIGNAL_CONFIDENCE || candidate.rvol < MIN_SIGNAL_RVOL) {
+    const minimumRvol = candidate.strategy === "bollinger_breakout"
+      ? MIN_BREAKOUT_RVOL
+      : MIN_ENTRY_RVOL;
+    if (candidate.confidence < MIN_SIGNAL_CONFIDENCE || candidate.rvol < minimumRvol) {
       return undefined;
     }
     if (!this.claimCooldown(candidate.symbol)) return undefined;
@@ -619,10 +622,13 @@ export class SignalEngine {
   }
 
   private isCandidateEligible(candidate: SignalCandidate, context: SignalContext): boolean {
-    if (candidate.confidence < MIN_SIGNAL_CONFIDENCE || candidate.rvol < MIN_SIGNAL_RVOL) return false;
+    const minimumRvol = candidate.strategy === "bollinger_breakout"
+      ? MIN_BREAKOUT_RVOL
+      : MIN_ENTRY_RVOL;
+    if (candidate.confidence < MIN_SIGNAL_CONFIDENCE || candidate.rvol < minimumRvol) return false;
     if (!isHtfTrendCompatible(candidate.type, context)) return false;
     if (
-      isReversalOrSweepCandidate(candidate) &&
+      candidate.strategy === "liquidation_reversal" &&
       opposingLiquidationVolume(context, candidate.type) < MIN_REVERSAL_LIQUIDATION_USDT
     ) {
       return false;
@@ -662,6 +668,10 @@ export class SignalEngine {
       const liquidationVolume60s = direction === "long"
         ? context.liquidationVolume60s.short
         : context.liquidationVolume60s.long;
+      const liquidationVolume180s = direction === "long"
+        ? context.liquidationVolume180s?.short ?? liquidationVolume60s
+        : context.liquidationVolume180s?.long ?? liquidationVolume60s;
+      const liquidationBonus = liquidationVolume180s >= 20_000;
       const directionalTakerDominance = direction === "long" ? takerBuyRatio : 1 - takerBuyRatio;
       const fibCenter = (setup.fibonacciLow + setup.fibonacciHigh) / 2;
       const fibDistance = Math.abs(entryPrice - fibCenter);
@@ -677,7 +687,7 @@ export class SignalEngine {
           fibPrecision * 18 +
           (setup.touchesOrderBlock && setup.touchesFairValueGap ? 10 : 5) +
           setup.confirmationWickRatio * 10 +
-          (liquidationVolume60s >= 30_000 ? 8 : 0) +
+          (liquidationBonus ? 12 : 0) +
           Math.max(0, directionalTakerDominance - 0.5) * 10
         )
       );
@@ -722,7 +732,10 @@ export class SignalEngine {
           touchesFairValueGap: setup.touchesFairValueGap,
           confirmationWickRatio: round(setup.confirmationWickRatio, 4),
           positionManagement: "close_40_percent_at_tp1_close_40_percent_at_tp2_runner_20_percent",
-          liquidationSynergy: liquidationVolume60s >= 30_000,
+          liquidationSynergy: liquidationBonus,
+          liquidationBonus,
+          grade: liquidationBonus ? "A++ Prime" : "A+",
+          liquidationVolume180s: round(liquidationVolume180s, 2),
           takerDominance: round(directionalTakerDominance, 4),
           setupRecency: setup.orderBlock.startIndex
         }
@@ -754,14 +767,23 @@ export class SignalEngine {
     const liquidationVolume60s = trade.direction === "long"
       ? context.liquidationVolume60s.short
       : context.liquidationVolume60s.long;
+    const liquidationVolume180s = trade.direction === "long"
+      ? context.liquidationVolume180s?.short ?? liquidationVolume60s
+      : context.liquidationVolume180s?.long ?? liquidationVolume60s;
+    const liquidationBonus = liquidationVolume180s >= 20_000;
+    const structuralGradeScore = evaluation.orderBlocks.some((block) => block.fvgOverlap) ? 10 : 5;
+    const grade = liquidationBonus
+      ? "A++ Prime"
+      : structuralGradeScore === 10 ? "A+" : "A";
     const confidence = Math.min(
       99,
       Math.round(
         68 +
-        (setup.grade === "A++ Prime" ? 16 : setup.grade === "A+" ? 10 : 5) +
+        structuralGradeScore +
         (setup.swept ? 6 : 0) +
         (setup.choch ? 6 : 0) +
-        Math.min(8, trade.riskReward / 2)
+        Math.min(8, trade.riskReward / 2) +
+        (liquidationBonus ? 12 : 0)
       )
     );
     return this.buildCandidate({
@@ -789,7 +811,7 @@ export class SignalEngine {
         strategyLabel: strategyLabels.min_max_liquidity_ob,
         fsmState: evaluation.state,
         setup: evaluation.setup,
-        grade: setup.grade,
+        grade,
         zone: evaluation.zone,
         previousDay: evaluation.previousDay,
         bufferDelta: trade.bufferDelta,
@@ -800,7 +822,9 @@ export class SignalEngine {
         equalLiquidity: evaluation.equalLiquidity,
         orderBlocks: evaluation.orderBlocks,
         fairValueGaps: evaluation.fairValueGaps,
-        liquidationSynergy: liquidationVolume60s >= 20_000
+        liquidationSynergy: liquidationBonus,
+        liquidationBonus,
+        liquidationVolume180s: round(liquidationVolume180s, 2)
       }
     });
   }

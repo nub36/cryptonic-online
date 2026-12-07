@@ -177,6 +177,8 @@ export interface HtfTrendContext {
   price: number;
   ema200: number;
   trend: "bullish" | "bearish" | "neutral";
+  timeframe?: "1h" | "15m";
+  fallback?: boolean;
 }
 
 export interface SignalExportFilters {

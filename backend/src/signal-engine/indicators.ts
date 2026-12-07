@@ -36,9 +36,18 @@ export function calculateVolumeRatio(candles: Candle[], recentCandles: number): 
 }
 
 export function calculateCurrentVolumeRatio(candles: Candle[], baselineCandles = 30): number {
-  if (candles.length < baselineCandles + 1) return 0;
-  const current = candles.at(-1)!.volume;
-  const baseline = candles.slice(-baselineCandles - 1, -1).map((candle) => candle.volume);
+  return calculateVolumeRatioAt(candles, candles.length - 1, baselineCandles);
+}
+
+export function calculateVolumeRatioAt(
+  candles: readonly Candle[],
+  index: number,
+  baselineCandles = 30
+): number {
+  if (index <= 0 || index >= candles.length) return 0;
+  const current = candles[index].volume;
+  const baseline = candles.slice(Math.max(0, index - baselineCandles), index).map((candle) => candle.volume);
+  if (baseline.length < 5) return 0;
   const baselineAverage = average(baseline);
   return baselineAverage > 0 ? current / baselineAverage : 0;
 }

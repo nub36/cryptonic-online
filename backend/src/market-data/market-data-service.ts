@@ -348,26 +348,53 @@ export class MarketDataService {
     const now = Date.now();
     const cached = this.htfTrendCache.get(key);
     if (cached && cached.expiresAt > now) return cached.value;
-    try {
-      const candles = await this.getCandles(snapshot.exchange, snapshot.symbol, "1h", 220);
-      if (candles.length < 200) {
-        this.htfTrendCache.set(key, { expiresAt: now + 30_000 });
-        return undefined;
-      }
+
+    const buildTrend = (
+      candles: Candle[],
+      timeframe: "1h" | "15m",
+      fallback: boolean
+    ): HtfTrendContext | undefined => {
+      if (candles.length < 200) return undefined;
       const ema200 = calculateEma(candles.map((candle) => candle.close), 200);
       const price = candles.at(-1)!.close;
-      const value: HtfTrendContext = {
+      const tolerance = 1e-12 * Math.max(1, Math.abs(price), Math.abs(ema200));
+      return {
         price,
         ema200,
-        trend: price > ema200 ? "bullish" : price < ema200 ? "bearish" : "neutral"
+        trend: price - ema200 > tolerance
+          ? "bullish"
+          : ema200 - price > tolerance
+            ? "bearish"
+            : "neutral",
+        timeframe,
+        fallback
       };
-      this.htfTrendCache.set(key, { expiresAt: now + 300_000, value });
-      return value;
+    };
+
+    try {
+      const candles = await this.getCandles(snapshot.exchange, snapshot.symbol, "1h", 220);
+      const value = buildTrend(candles, "1h", false);
+      if (value) {
+        this.htfTrendCache.set(key, { expiresAt: now + 300_000, value });
+        return value;
+      }
     } catch (error) {
       this.logger.warn(`1H EMA200 lookup failed for ${snapshot.symbol}`, String(error));
-      this.htfTrendCache.set(key, { expiresAt: now + 30_000 });
-      return undefined;
     }
+
+    try {
+      const fallbackCandles = await this.getCandles(snapshot.exchange, snapshot.symbol, "15m", 220);
+      const fallbackValue = buildTrend(fallbackCandles, "15m", true);
+      if (fallbackValue) {
+        this.htfTrendCache.set(key, { expiresAt: now + 60_000, value: fallbackValue });
+        return fallbackValue;
+      }
+    } catch (error) {
+      this.logger.warn(`15m EMA200 fallback failed for ${snapshot.symbol}`, String(error));
+    }
+
+    this.htfTrendCache.set(key, { expiresAt: now + 30_000 });
+    return undefined;
   }
 
   private getLiquidationVolumes(

@@ -57,9 +57,9 @@ function smcCandles(direction: "long" | "short" = "long"): Candle[] {
   if (direction === "long") {
     candles[20] = candle(20, { open: 100, close: 99, high: 100.1, low: 98.8 });
     candles.push(
-      candle(21, { open: 99.2, close: 102, high: 102.2, low: 99 }),
-      candle(22, { open: 102, close: 105, high: 105.2, low: 101.8 }),
-      candle(23, { open: 105, close: 108, high: 108.2, low: 104.8 })
+      candle(21, { open: 99.2, close: 102, high: 102.2, low: 99, volume: 300 }),
+      candle(22, { open: 102, close: 105, high: 105.2, low: 101.8, volume: 300 }),
+      candle(23, { open: 105, close: 108, high: 108.2, low: 104.8, volume: 300 })
     );
     for (let index = 24; index < 40; index += 1) {
       const progress = index - 23;
@@ -81,9 +81,9 @@ function smcCandles(direction: "long" | "short" = "long"): Candle[] {
 
   candles[20] = candle(20, { open: 100, close: 101, high: 101.2, low: 99.9 });
   candles.push(
-    candle(21, { open: 100.8, close: 98, high: 101, low: 97.8 }),
-    candle(22, { open: 98, close: 95, high: 98.2, low: 94.8 }),
-    candle(23, { open: 95, close: 92, high: 95.2, low: 91.8 })
+    candle(21, { open: 100.8, close: 98, high: 101, low: 97.8, volume: 300 }),
+    candle(22, { open: 98, close: 95, high: 98.2, low: 94.8, volume: 300 }),
+    candle(23, { open: 95, close: 92, high: 95.2, low: 91.8, volume: 300 })
   );
   for (let index = 24; index < 40; index += 1) {
     const progress = index - 23;
@@ -342,11 +342,11 @@ describe("signal strategies", () => {
     expect(isHtfTrendCompatible("dump", counterTrend)).toBe(true);
   });
 
-  it("requires RVOL 2.2, confidence 80 and opposing liquidations for reversal signals", () => {
+  it("uses strategy-specific RVOL and $10k reversal liquidation filters", () => {
     const lowConfidenceCandles = bollingerCandles("long");
     lowConfidenceCandles[59] = {
       ...lowConfidenceCandles[59],
-      volume: 300
+      volume: 150
     };
     const lowConfidence = new SignalEngine(settings(), vi.fn()).processCandles(
       "binance",
@@ -387,6 +387,41 @@ describe("signal strategies", () => {
       }
     );
     expect(confirmed?.strategy).toBe("liquidation_reversal");
+  });
+
+  it("accepts B+ confidence and separates entry RVOL from impulse RVOL", () => {
+    const engine = new SignalEngine(settings(), vi.fn());
+    const eligibility = (
+      candidate: SignalCandidate,
+      signalContext: SignalContext
+    ): boolean => (
+      engine as unknown as {
+        isCandidateEligible(candidate: SignalCandidate, context: SignalContext): boolean;
+      }
+    ).isCandidateEligible(candidate, signalContext);
+    const alignedContext = context("scalp", "pump", 0);
+
+    expect(eligibility(candidateFixture({ confidence: 68, rvol: 0.8 }), alignedContext)).toBe(true);
+    expect(eligibility(candidateFixture({ confidence: 67, rvol: 3 }), alignedContext)).toBe(false);
+    expect(
+      eligibility(candidateFixture({ strategy: "bollinger_breakout", rvol: 2.1 }), alignedContext)
+    ).toBe(false);
+    expect(
+      eligibility(candidateFixture({ strategy: "bollinger_breakout", rvol: 2.2 }), alignedContext)
+    ).toBe(true);
+    expect(
+      eligibility(candidateFixture({ strategy: "min_max_liquidity_ob", rvol: 0.8 }), alignedContext)
+    ).toBe(true);
+    expect(
+      eligibility(
+        candidateFixture({
+          strategy: "min_max_liquidity_ob",
+          rvol: 0.8,
+          metadata: { setup: { mode: "reversal", swept: true } }
+        }),
+        alignedContext
+      )
+    ).toBe(true);
   });
 
   it("uses anti-noise stops and a four-hour symbol ban after stop loss", () => {

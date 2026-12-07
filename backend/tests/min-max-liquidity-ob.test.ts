@@ -21,9 +21,9 @@ function candle(index: number, overrides: Partial<Candle> = {}): Candle {
 
 function breakoutFixture(lastVolume = 300) {
   const rangeCandles = Array.from({ length: 48 }, (_, index) => candle(index));
-  rangeCandles[43] = candle(43, { open: 108, close: 107, high: 108.2, low: 106.8 });
-  rangeCandles[44] = candle(44, { open: 107.2, close: 110, high: 110.2, low: 107 });
-  rangeCandles[45] = candle(45, { open: 110, close: 112, high: 112.2, low: 109.8 });
+  rangeCandles[43] = candle(43, { open: 108, close: 107, high: 108.2, low: 106.8, volume: 300 });
+  rangeCandles[44] = candle(44, { open: 107.2, close: 110, high: 110.2, low: 107, volume: 300 });
+  rangeCandles[45] = candle(45, { open: 110, close: 112, high: 112.2, low: 109.8, volume: 300 });
   rangeCandles[46] = candle(46, { open: 112, close: 112, high: 112.2, low: 111.8 });
   rangeCandles[47] = candle(47, { open: 112, close: 112, high: 112.2, low: 111.8 });
   const executionCandles = Array.from({ length: 21 }, (_, index) =>
@@ -156,10 +156,10 @@ describe("min/max liquidity and OB buffer strategy", () => {
     });
     expect(analyzeMinMaxLiquidityOb({
       ...base,
-      executionCandles: breakoutFixture(100).executionCandles
+      executionCandles: breakoutFixture(50).executionCandles
     })).toMatchObject({
       state: "FILTERED_SKIP",
-      reason: "RVOL ниже 2.2"
+      reason: "Entry RVOL ниже 0.8"
     });
   });
 

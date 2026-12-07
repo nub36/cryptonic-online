@@ -1,5 +1,9 @@
 import type { Candle, HtfTrendContext } from "../types.js";
-import { calculateAtr, calculateCurrentVolumeRatio } from "./indicators.js";
+import {
+  calculateAtr,
+  calculateCurrentVolumeRatio,
+  calculateVolumeRatioAt
+} from "./indicators.js";
 
 export type MinMaxZoneKind = "MIN" | "MAX";
 export type MinMaxFsmState =
@@ -40,6 +44,7 @@ export interface MinMaxOrderBlock {
   endTime: number;
   fvgOverlap: boolean;
   grade: MinMaxGrade;
+  impulseRvol?: number;
 }
 
 export interface MinMaxFairValueGap {
@@ -234,7 +239,8 @@ function findOrderBlocks(candles: readonly Candle[], gaps: readonly MinMaxFairVa
         startTime: candleTimestamp(candidate),
         endTime: candleTimestamp(candles.at(-1)!),
         fvgOverlap,
-        grade: fvgOverlap ? "A+" : "A"
+        grade: fvgOverlap ? "A+" : "A",
+        impulseRvol: calculateVolumeRatioAt(candles, endIndex, 30)
       });
       break;
     }
@@ -370,6 +376,7 @@ function buildTradePlan(
   const bufferDelta = Math.max(pointsDelta, atr * 0.25);
   const supporting = supportingBlock(evaluation.orderBlocks, direction, entryPrice, bufferDelta);
   if (!supporting) return undefined;
+  if ((supporting.impulseRvol ?? 0) < 1.8) return undefined;
   const confirmedByFvg = supporting.fvgOverlap;
   const confirmedByPool = evaluation.equalLiquidity.some((pool) =>
     pool.price >= supporting.low - bufferDelta && pool.price <= supporting.high + bufferDelta
@@ -497,12 +504,15 @@ export function analyzeMinMaxLiquidityOb(input: MinMaxAnalysisInput): MinMaxEval
   const liquidationVolume60s = zone.kind === "MIN"
     ? input.liquidationVolume60s?.short ?? 0
     : input.liquidationVolume60s?.long ?? 0;
+  const liquidationVolumeForGrade = zone.kind === "MIN"
+    ? input.liquidationVolume180s?.short ?? liquidationVolume60s
+    : input.liquidationVolume180s?.long ?? liquidationVolume60s;
   const hasSetup = breakout || (sweepConfirmed && choch);
   const state: MinMaxFsmState = hasSetup
     ? setupMode === "breakout" ? "SETUP_BREAKOUT" : "SETUP_REVERSAL"
     : zone.kind === "MIN" ? "PRE_ALERT_MIN" : "PRE_ALERT_MAX";
   const grade: MinMaxGrade =
-    liquidationVolume60s >= 20_000
+    liquidationVolumeForGrade >= 20_000
       ? "A++ Prime"
       : orderBlocks.some((block) => block.fvgOverlap)
         ? "A+"
@@ -545,22 +555,11 @@ export function analyzeMinMaxLiquidityOb(input: MinMaxAnalysisInput): MinMaxEval
   }
   if (!hasSetup) return evaluation;
   const rvol = calculateCurrentVolumeRatio([...input.executionCandles], 20);
-  if (rvol < 2.2) {
+  if (rvol < 0.8) {
     return {
       ...evaluation,
       state: "FILTERED_SKIP",
-      reason: "RVOL ниже 2.2",
-      trade: undefined
-    };
-  }
-  const opposingLiquidity = direction === "long"
-    ? input.liquidationVolume180s?.short ?? input.liquidationVolume60s?.short ?? 0
-    : input.liquidationVolume180s?.long ?? input.liquidationVolume60s?.long ?? 0;
-  if ((setupMode === "reversal" || sweepConfirmed) && opposingLiquidity < 20_000) {
-    return {
-      ...evaluation,
-      state: "FILTERED_SKIP",
-      reason: "Reversal/Sweep требует ликвидаций >= $20,000 за 180 секунд",
+      reason: "Entry RVOL ниже 0.8",
       trade: undefined
     };
   }
