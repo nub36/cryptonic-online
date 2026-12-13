@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { apiGet } from "../lib/api";
 import { formatPrice } from "../lib/format";
-import { LARGE_LIQUIDATION_USD, liquidationUsdValue } from "../lib/notifications";
 import { playNotificationSound } from "../lib/notification-sound";
 import { useTerminalStore } from "../stores/terminal-store";
 import type {
@@ -24,7 +23,7 @@ export function useTerminalData(): void {
     void Promise.all([
       apiGet<MarketSnapshot[]>("/api/markets?limit=100"),
       apiGet<TradingSignal[]>("/api/signals?limit=100"),
-      apiGet<LiquidationEvent[]>("/api/liquidations?limit=500&min_usd=5000"),
+      apiGet<LiquidationEvent[]>("/api/liquidations?limit=500&min_usd=0"),
       apiGet<SignalStats>("/api/stats"),
       apiGet<TerminalSettings>("/api/settings")
     ])
@@ -99,13 +98,12 @@ export function useTerminalData(): void {
         } else if (event.type === "liquidation:new") {
           const liquidation = event.payload as LiquidationEvent;
           const isNew = current.addLiquidation(liquidation);
-          const usdValue = liquidationUsdValue(liquidation);
-          if (isNew && usdValue >= LARGE_LIQUIDATION_USD) {
+          if (isNew) {
             if (current.soundEnabled) {
               playNotificationSound(liquidation.side === "long" ? "danger" : "success");
             }
             current.pushToast({
-              title: "Крупная ликвидация",
+              title: "Ликвидация",
               message: `${liquidation.symbol} · ${formatPrice(liquidation.price)}`,
               tone: liquidation.side === "long" ? "danger" : "success"
             });

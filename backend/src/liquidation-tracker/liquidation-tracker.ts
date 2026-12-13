@@ -12,6 +12,23 @@ interface CascadeRecord {
   notionalUsdt: number;
 }
 
+export function normalizeLiquidationSymbol(symbol: string): string {
+  const firstPart = symbol.toUpperCase().split(/[-_/.]/)[0];
+  const clean = firstPart.replace(/(USDT|USDC)$/i, "");
+  return clean ? `${clean}/USDT` : "";
+}
+
+export function mapBinanceLiquidationSide(side: unknown): "long" | "short" | undefined {
+  switch (String(side ?? "").toUpperCase()) {
+    case "BUY":
+      return "short";
+    case "SELL":
+      return "long";
+    default:
+      return undefined;
+  }
+}
+
 export class LiquidationTracker {
   private readonly sockets = new Map<StreamName, WebSocket>();
   private readonly recent = new Map<string, CascadeRecord[]>();
@@ -22,7 +39,6 @@ export class LiquidationTracker {
   constructor(
     private readonly database: TerminalDatabase,
     private readonly options: {
-      minLiquidationUsdt: number;
       cascadeCount: number;
       cascadeWindowSeconds: number;
       streams: Record<StreamName, boolean>;
@@ -61,10 +77,12 @@ export class LiquidationTracker {
           const order = record.o ?? record;
           const price = Number(order.ap ?? order.p);
           const quantity = Number(order.z ?? order.q);
+          const side = mapBinanceLiquidationSide(order.S);
+          if (!side) continue;
           this.accept({
             exchange: "Binance Futures",
-            symbol: this.normalizeSymbol(String(order.s ?? "")),
-            side: String(order.S).toUpperCase() === "SELL" ? "long" : "short",
+            symbol: normalizeLiquidationSymbol(String(order.s ?? "")),
+            side,
             price,
             quantity
           });
@@ -157,11 +175,7 @@ export class LiquidationTracker {
   }): void {
     const symbol = this.normalizeSymbol(input.symbol);
     const notionalUsdt = round(input.price * input.quantity, 2);
-    if (
-      !symbol ||
-      !Number.isFinite(notionalUsdt) ||
-      notionalUsdt < 5_000
-    ) {
+    if (!symbol || !Number.isFinite(notionalUsdt) || notionalUsdt < 0) {
       return;
     }
     const event: LiquidationEvent = {
@@ -179,9 +193,7 @@ export class LiquidationTracker {
     };
     this.database.insertLiquidation(event);
     this.onEvent(event);
-    if (notionalUsdt >= this.options.minLiquidationUsdt) {
-      this.detectCascade(event);
-    }
+    this.detectCascade(event);
   }
 
   private detectCascade(event: LiquidationEvent): void {
@@ -199,8 +211,6 @@ export class LiquidationTracker {
   }
 
   private normalizeSymbol(symbol: string): string {
-    const firstPart = symbol.toUpperCase().split(/[-_/.]/)[0];
-    const clean = firstPart.replace(/(USDT|USDC)$/i, "");
-    return clean ? `${clean}/USDT` : "";
+    return normalizeLiquidationSymbol(symbol);
   }
 }

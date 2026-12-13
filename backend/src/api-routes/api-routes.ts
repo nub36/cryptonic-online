@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { isSafePushEndpoint } from "../security.js";
 import type { TerminalDatabase } from "../database/database.js";
 import type { MarketDataService } from "../market-data/market-data-service.js";
 import type { SettingsService } from "../settings-service.js";
 import type {
-  ExchangeName,
   SignalExportFilters,
   SignalStatus,
   TradingMode,
@@ -33,26 +33,51 @@ const signalStatuses = [
   "closed_sl"
 ] as const;
 
-const settingsPatchSchema = z.object({
-  mode: z.enum(tradingModes).optional(),
-  enabledExchanges: z.array(z.enum(exchanges)).min(1).optional(),
-  analysisTimeframes: z.array(z.enum(timeframes)).min(1).optional(),
-  maxTrackedSymbols: z.number().int().min(1).max(250).optional(),
-  min24hVolumeUsdt: z.number().min(0).optional(),
-  volumeSpikePercent: z.number().min(100).optional(),
-  priceImpulsePercent: z.number().min(0.1).optional(),
-  impulseCandles: z.number().int().min(1).max(20).optional(),
-  signalCooldownMinutes: z.number().int().min(45).optional(),
-  minLiquidationUsdt: z.number().min(0).optional(),
-  liquidationCascadeCount: z.number().int().min(2).optional(),
-  liquidationCascadeWindowSeconds: z.number().int().min(5).optional()
+const symbolSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[A-Za-z0-9/:._-]+$/);
+const signalIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9:_-]+$/);
+const signalParamsSchema = z.object({ id: signalIdSchema }).strict();
+const dateFilterSchema = z.string().trim().min(1).max(64);
+
+const settingsPatchSchema = z
+  .object({
+    mode: z.enum(tradingModes).optional(),
+    enabledExchanges: z.array(z.enum(exchanges)).min(1).max(exchanges.length).optional(),
+    analysisTimeframes: z.array(z.enum(timeframes)).min(1).max(timeframes.length).optional(),
+    maxTrackedSymbols: z.number().int().min(1).max(250).optional(),
+    min24hVolumeUsdt: z.number().min(0).max(1e15).optional(),
+    volumeSpikePercent: z.number().min(100).max(10_000).optional(),
+    priceImpulsePercent: z.number().min(0.1).max(100).optional(),
+    impulseCandles: z.number().int().min(1).max(20).optional(),
+    signalCooldownMinutes: z.number().int().min(45).max(10_080).optional(),
+    minLiquidationUsdt: z.number().min(0).max(1e12).optional(),
+    liquidationCascadeCount: z.number().int().min(2).max(100).optional(),
+    liquidationCascadeWindowSeconds: z.number().int().min(5).max(86_400).optional()
+  })
+  .strict();
+
+const marketQuerySchema = z.object({
+  exchange: z.enum(exchanges).optional(),
+  min24hVolumeUsdt: z.coerce.number().min(0).max(1e15).optional(),
+  minVolatilityPercent: z.coerce.number().min(0).max(10_000).optional(),
+  search: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(250).default(100)
 });
 
 const signalQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
   exchange: z.enum(exchanges).optional(),
-  symbol: z.string().min(1).optional(),
+  symbol: symbolSchema.optional(),
   direction: z.enum(signalDirections).optional(),
   status: z.enum(signalStatuses).optional(),
   timeframe: z.enum(timeframes).optional(),
@@ -60,8 +85,8 @@ const signalQuerySchema = z.object({
   type: z.enum(signalTypes).optional(),
   strategy: z.enum(signalStrategies).optional(),
   signalType: z.enum(signalTypes).optional(),
-  from: z.string().min(1).optional(),
-  to: z.string().min(1).optional()
+  from: dateFilterSchema.optional(),
+  to: dateFilterSchema.optional()
 });
 
 const exportQuerySchema = signalQuerySchema.extend({
@@ -70,35 +95,49 @@ const exportQuerySchema = signalQuerySchema.extend({
 
 const candleQuerySchema = z.object({
   exchange: z.enum(exchanges),
-  symbol: z.string().min(1),
+  symbol: symbolSchema,
   timeframe: z.enum(timeframes),
   limit: z.coerce.number().int().min(1).max(500).default(120)
 });
 
 const liquidationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  min_usd: z.coerce.number().min(0).default(5_000),
-  symbol: z.string().min(1).optional(),
-  exchange: z.string().min(1).optional()
+  min_usd: z.coerce.number().min(0).max(1e15).default(0),
+  symbol: symbolSchema.optional(),
+  exchange: z.string().trim().max(64).regex(/^[A-Za-z0-9 _-]+$/).optional()
 });
+
+const pushEndpointSchema = z
+  .string()
+  .trim()
+  .max(2_048)
+  .url()
+  .refine(isSafePushEndpoint, "Push endpoint must be a public HTTPS URL without credentials");
+
+const pushKeySchema = z
+  .string()
+  .trim()
+  .min(16)
+  .max(512)
+  .regex(/^[A-Za-z0-9_-]+={0,2}$/);
 
 const pushSubscriptionSchema = z.object({
-  endpoint: z.string().url(),
-  expirationTime: z.number().int().nullable().optional(),
+  endpoint: pushEndpointSchema,
+  expirationTime: z.number().int().min(0).max(4_102_444_800_000).nullable().optional(),
   keys: z.object({
-    p256dh: z.string().min(1),
-    auth: z.string().min(1)
+    p256dh: pushKeySchema,
+    auth: pushKeySchema
   })
-});
+}).strict();
 
 const pushUnsubscribeSchema = z.object({
-  endpoint: z.string().url()
-});
+  endpoint: pushEndpointSchema
+}).strict();
 
 type PushApi = {
   getPublicKey: () => string;
-  subscribe: (subscription: WebPushSubscription) => void;
-  unsubscribe: (endpoint: string) => void;
+  subscribe: (subscription: WebPushSubscription) => void | Promise<void>;
+  unsubscribe: (endpoint: string) => void | Promise<void>;
 };
 
 function httpError(statusCode: number, message: string): Error {
@@ -108,7 +147,7 @@ function httpError(statusCode: number, message: string): Error {
 function parseDate(value: string | undefined, field: "from" | "to"): number | undefined {
   if (value === undefined) return undefined;
   const timestamp = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
-  if (!Number.isFinite(timestamp)) {
+  if (!Number.isSafeInteger(timestamp)) {
     throw httpError(400, `Invalid ${field} date; use ISO date or Unix milliseconds`);
   }
   return timestamp;
@@ -145,16 +184,14 @@ export function registerApiRoutes(
   }));
 
   app.get("/api/markets", async (request) => {
-    const query = request.query as Record<string, string | undefined>;
+    const query = marketQuerySchema.parse(request.query);
     return {
       data: marketData.listMarkets({
-        exchange: query.exchange as ExchangeName | undefined,
-        min24hVolumeUsdt: query.min24hVolumeUsdt ? Number(query.min24hVolumeUsdt) : undefined,
-        minVolatilityPercent: query.minVolatilityPercent
-          ? Number(query.minVolatilityPercent)
-          : undefined,
+        exchange: query.exchange,
+        min24hVolumeUsdt: query.min24hVolumeUsdt,
+        minVolatilityPercent: query.minVolatilityPercent,
         search: query.search,
-        limit: query.limit ? Number(query.limit) : 100
+        limit: query.limit
       })
     };
   });
@@ -206,7 +243,7 @@ export function registerApiRoutes(
   });
 
   app.get("/api/signals/:id", async (request) => {
-    const { id } = request.params as { id: string };
+    const { id } = signalParamsSchema.parse(request.params);
     const signal = database.getSignal(id);
     if (!signal) throw httpError(404, "Signal not found");
     return { data: signal };
@@ -228,22 +265,24 @@ export function registerApiRoutes(
     };
   });
 
-  app.get("/api/push/vapid-public-key", () => {
+  const getPushPublicKey = () => {
     if (!pushApi) throw httpError(503, "Web Push is unavailable");
     return { data: { publicKey: pushApi.getPublicKey() } };
-  });
+  };
+  app.get("/api/push/vapid-public-key", getPushPublicKey);
+  app.get("/api/push/public-key", getPushPublicKey);
 
-  app.post("/api/push/subscribe", (request) => {
+  app.post("/api/push/subscribe", async (request) => {
     if (!pushApi) throw httpError(503, "Web Push is unavailable");
     const subscription = pushSubscriptionSchema.parse(request.body);
-    pushApi.subscribe(subscription);
+    await pushApi.subscribe(subscription);
     return { data: { enabled: true } };
   });
 
-  app.post("/api/push/unsubscribe", (request) => {
+  app.post("/api/push/unsubscribe", async (request) => {
     if (!pushApi) throw httpError(503, "Web Push is unavailable");
     const { endpoint } = pushUnsubscribeSchema.parse(request.body);
-    pushApi.unsubscribe(endpoint);
+    await pushApi.unsubscribe(endpoint);
     return { data: { enabled: false } };
   });
 

@@ -17,10 +17,11 @@ export function formatCompactUsd(value: number): string {
 }
 
 export function formatUsd(value: number): string {
+  const maximumFractionDigits = Math.abs(value) > 0 && Math.abs(value) < 100 ? 2 : 0;
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 0
+    maximumFractionDigits
   }).format(value);
 }
 

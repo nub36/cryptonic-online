@@ -37,7 +37,8 @@ export class SettingsService {
       ...settings,
       mode,
       analysisTimeframes: compatible.length > 0 ? compatible : [...allowed],
-      signalCooldownMinutes: Math.max(45, settings.signalCooldownMinutes)
+      signalCooldownMinutes: Math.max(45, settings.signalCooldownMinutes),
+      minLiquidationUsdt: 0
     };
   }
 }

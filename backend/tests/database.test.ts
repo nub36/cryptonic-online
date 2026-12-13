@@ -142,6 +142,23 @@ describe("terminal database", () => {
     database.close();
   });
 
+  it("neutralizes spreadsheet formula injection in CSV exports", () => {
+    const database = new TerminalDatabase(":memory:");
+    database.insertSignal(
+      signal({
+        id: "=2+2",
+        symbol: "+payload",
+        metadata: { note: "safe" }
+      })
+    );
+
+    const csv = database.exportSignalsCsv();
+    expect(csv).toContain(`"'=2+2"`);
+    expect(csv).toContain(`"'+payload"`);
+    expect(csv).not.toContain(`",=2+2"`);
+    database.close();
+  });
+
   it("preserves detector type when SQLite migrations run again", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "cryptonic-database-"));
     const databasePath = path.join(directory, "signals.db");
@@ -297,5 +314,50 @@ describe("terminal database", () => {
     database.removePushSubscription(subscription.endpoint);
     expect(database.listPushSubscriptions()).toHaveLength(0);
     database.close();
+  });
+
+  it("migrates legacy liquidation amount columns and preserves the legacy side constraint", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "cryptonic-legacy-liquidations-"));
+    const databasePath = path.join(directory, "liquidations.db");
+    try {
+      const legacy = new Database(databasePath);
+      legacy.exec(`
+        CREATE TABLE liquidations (
+          id TEXT PRIMARY KEY,
+          symbol TEXT NOT NULL,
+          exchange TEXT NOT NULL,
+          side TEXT NOT NULL CHECK (side IN ('long', 'short')),
+          price REAL NOT NULL,
+          amount REAL NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `);
+      legacy.close();
+
+      const database = new TerminalDatabase(databasePath);
+      database.insertLiquidation({
+        id: "legacy-liquidation",
+        createdAt: 1_700_000_000_000,
+        timestamp: 1_700_000_000_000,
+        exchange: "Binance Futures",
+        symbol: "BTC/USDT",
+        side: "short",
+        price: 100,
+        quantity: 2,
+        qty: 2,
+        notionalUsdt: 200,
+        usdValue: 200
+      });
+      expect(database.listLiquidations()).toHaveLength(1);
+      expect(database.listLiquidations()[0]).toMatchObject({
+        id: "legacy-liquidation",
+        side: "short",
+        qty: 2,
+        usdValue: 200
+      });
+      database.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

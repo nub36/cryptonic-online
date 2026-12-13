@@ -56,7 +56,7 @@ export async function enablePushNotifications(): Promise<PushSubscriptionJSON> {
     (await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(
-        (await apiGet<{ publicKey: string }>("/api/push/vapid-public-key")).publicKey
+        (await apiGet<{ publicKey: string }>("/api/push/public-key")).publicKey
       )
     }));
   const serialized = subscription.toJSON();

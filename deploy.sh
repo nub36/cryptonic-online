@@ -67,6 +67,7 @@ cd "${PROJECT_DIR}"
 if [[ ! -f .env ]]; then
   cp .env.example .env
 fi
+chmod 600 .env
 sed -i 's/^NODE_ENV=.*/NODE_ENV=production/' .env
 
 log "Настройка Nginx и Let's Encrypt"

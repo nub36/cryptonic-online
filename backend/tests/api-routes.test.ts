@@ -174,6 +174,13 @@ describe("signal API", () => {
       data: [{ id: "liquidation-whale", usdValue: 40_000, exchange: "Binance Futures" }]
     });
 
+    const allLiquidationsResponse = await app.inject({
+      method: "GET",
+      url: "/api/liquidations?limit=10"
+    });
+    expect(allLiquidationsResponse.statusCode).toBe(200);
+    expect(allLiquidationsResponse.json().data).toHaveLength(2);
+
     const publicKeyResponse = await app.inject({
       method: "GET",
       url: "/api/push/vapid-public-key"
@@ -183,13 +190,22 @@ describe("signal API", () => {
       data: { publicKey: "test-vapid-public-key" }
     });
 
+    const publicKeyAliasResponse = await app.inject({
+      method: "GET",
+      url: "/api/push/public-key"
+    });
+    expect(publicKeyAliasResponse.statusCode).toBe(200);
+    expect(publicKeyAliasResponse.json()).toEqual({
+      data: { publicKey: "test-vapid-public-key" }
+    });
+
     const subscribeResponse = await app.inject({
       method: "POST",
       url: "/api/push/subscribe",
       payload: {
         endpoint: "https://push.example.test/sub-1",
         expirationTime: null,
-        keys: { p256dh: "public", auth: "auth" }
+        keys: { p256dh: "public-key-for-web-push", auth: "auth-key-for-web-push" }
       }
     });
     expect(subscribeResponse.statusCode).toBe(200);

@@ -85,7 +85,7 @@ const defaultSettings: TerminalSettings = {
   priceImpulsePercent: 1.8,
   impulseCandles: 3,
   signalCooldownMinutes: 45,
-  minLiquidationUsdt: 50_000,
+  minLiquidationUsdt: 0,
   liquidationCascadeCount: 5,
   liquidationCascadeWindowSeconds: 60
 };
@@ -154,7 +154,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       const usdValue = liquidation.usdValue ?? liquidation.notionalUsdt ?? 0;
       return {
         liquidations: [liquidation, ...state.liquidations].slice(0, 500),
-        unread: usdValue >= 50_000 && liquidation.createdAt > state.notificationsClearedAt
+        unread: usdValue >= 0 && liquidation.createdAt > state.notificationsClearedAt
           ? state.unread + 1
           : state.unread
       };

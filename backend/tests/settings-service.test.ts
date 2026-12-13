@@ -31,6 +31,7 @@ describe("settings service", () => {
     expect(service.get().mode).toBe("scalp");
     expect(service.get().analysisTimeframes).toEqual(["5m"]);
     expect(service.get().signalCooldownMinutes).toBe(45);
+    expect(service.get().minLiquidationUsdt).toBe(0);
     database.close();
   });
 

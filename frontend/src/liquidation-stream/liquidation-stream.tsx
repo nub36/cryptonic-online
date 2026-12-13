@@ -25,12 +25,6 @@ import { cn } from "../lib/utils";
 import { useTerminalStore } from "../stores/terminal-store";
 import type { LiquidationEvent } from "../types";
 
-const amountFilters = [
-  { value: 5_000, label: "Все $5k" },
-  { value: 25_000, label: "$25k+" },
-  { value: 100_000, label: "Киты $100k+" }
-];
-
 type View = "stream" | "analysis" | "leaders";
 type SideFilter = "all" | "long" | "short";
 
@@ -140,7 +134,6 @@ export function LiquidationStream({ embedded = false }: { embedded?: boolean }) 
   const liquidations = useTerminalStore((state) => state.liquidations);
   const setLiquidations = useTerminalStore((state) => state.setLiquidations);
   const selectMarket = useTerminalStore((state) => state.selectMarket);
-  const [minUsd, setMinUsd] = useState(5_000);
   const [sideFilter, setSideFilter] = useState<SideFilter>("all");
   const [view, setView] = useState<View>("stream");
   const [search, setSearch] = useState("");
@@ -151,7 +144,7 @@ export function LiquidationStream({ embedded = false }: { embedded?: boolean }) 
     let cancelled = false;
     setLoading(true);
     setError(undefined);
-    void apiGet<LiquidationEvent[]>("/api/liquidations?limit=500&min_usd=5000")
+    void apiGet<LiquidationEvent[]>("/api/liquidations?limit=500&min_usd=0")
       .then((history) => {
         if (!cancelled) setLiquidations(history);
       })
@@ -171,12 +164,10 @@ export function LiquidationStream({ embedded = false }: { embedded?: boolean }) 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return liquidations.filter((liquidation) => {
-      const amount = liquidationUsdValue(liquidation);
-      if (amount < minUsd) return false;
       if (sideFilter !== "all" && liquidation.side !== sideFilter) return false;
       return query.length === 0 || liquidation.symbol.toLowerCase().includes(query);
     });
-  }, [liquidations, minUsd, search, sideFilter]);
+  }, [liquidations, search, sideFilter]);
 
   const summary = useMemo(() => summarizeLiquidations(filtered), [filtered]);
   const allSummary = useMemo(() => summarizeLiquidations(liquidations), [liquidations]);
@@ -260,22 +251,6 @@ export function LiquidationStream({ embedded = false }: { embedded?: boolean }) 
       <div className="space-y-2 border-b border-white/[0.06] px-2 py-2">
         <PushNotificationControl compact />
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-600">Сумма</span>
-          {amountFilters.map((filter) => (
-            <button
-              key={filter.value}
-              type="button"
-              onClick={() => setMinUsd(filter.value)}
-              className={cn(
-                "rounded-lg border px-2 py-1.5 text-[8px] font-semibold transition",
-                minUsd === filter.value
-                  ? "border-terminal-amber/40 bg-terminal-amber/10 text-terminal-amber"
-                  : "border-white/[0.07] text-slate-500 hover:text-slate-200"
-              )}
-            >
-              {filter.label}
-            </button>
-          ))}
           {(["all", "long", "short"] as const).map((side) => (
             <button
               key={side}
@@ -315,7 +290,7 @@ export function LiquidationStream({ embedded = false }: { embedded?: boolean }) 
           filtered.length === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center text-slate-600">
               <SearchX className="h-7 w-7" />
-              <div className="mt-2 text-[10px]">Нет ликвидаций под выбранный фильтр</div>
+              <div className="mt-2 text-[10px]">Ожидаем события ликвидаций…</div>
             </div>
           ) : (
             <>

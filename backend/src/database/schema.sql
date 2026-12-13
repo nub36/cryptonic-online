@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS liquidations (
   id TEXT PRIMARY KEY,
   symbol TEXT NOT NULL,
   exchange TEXT NOT NULL,
-  side TEXT NOT NULL CHECK (side IN ('LONG', 'SHORT')),
+  side TEXT NOT NULL CHECK (side IN ('long', 'short', 'LONG', 'SHORT')),
   price REAL NOT NULL,
   qty REAL NOT NULL,
   usd_value REAL NOT NULL,

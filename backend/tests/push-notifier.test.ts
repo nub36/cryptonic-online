@@ -44,8 +44,23 @@ describe("web push notifier", () => {
     expect(liquidationPayload.title).toContain("Binance Futures");
     expect(liquidationPayload.title).toContain("$124,500");
     expect(liquidationPayload.body).toBe("BTC/USDT @ 124,500.25");
-    expect(liquidationPayload.icon).toBe("https://cryptonic.online/icon.svg");
+    expect(liquidationPayload.icon).toBe("/icon-192.png");
+    expect(liquidationPayload.badge).toBe("/icon-192.png");
     expect(liquidationPayload.data.url).toContain("symbol=BTC%2FUSDT");
+
+    const smallLiquidationPayload = buildLiquidationPushPayload(
+      {
+        ...liquidation(),
+        id: "liq-small",
+        price: 1.23,
+        quantity: 1.2,
+        qty: 1.2,
+        notionalUsdt: 1.48,
+        usdValue: 1.48
+      },
+      "https://cryptonic.online"
+    );
+    expect(smallLiquidationPayload.title).toContain("$1.48");
 
     const signalPayload = buildSignalPushPayload(signal(), "https://cryptonic.online");
     expect(signalPayload.title).toContain("Smart Money");
@@ -59,7 +74,6 @@ describe("web push notifier", () => {
     const database = new TerminalDatabase(":memory:");
     const notifier = new PushNotifier(database, {
       vapidSubject: "mailto:deploy@cryptonic.online",
-      minLiquidationUsd: 50_000,
       siteUrl: "https://cryptonic.online"
     });
     expect(notifier.getPublicKey()).toBeTruthy();

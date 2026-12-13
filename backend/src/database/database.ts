@@ -123,6 +123,7 @@ const migrationColumns: Record<string, string> = {
 
 export class TerminalDatabase {
   private readonly database: Database.Database;
+  private liquidationSideCase: "lower" | "upper" = "lower";
 
   constructor(databasePath: string) {
     if (databasePath !== ":memory:") {
@@ -358,7 +359,14 @@ export class TerminalDatabase {
       "price_change_percent",
       "metadata"
     ];
-    const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const escape = (value: unknown) => {
+      const raw = String(value ?? "");
+      const safe =
+        typeof value === "string" && /^[\t\r=+\-@]/.test(value)
+          ? `'${value}`
+          : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = signals.map((signal) => [
       signal.id,
       signal.createdAt,
@@ -398,25 +406,53 @@ export class TerminalDatabase {
   }
 
   insertLiquidation(event: LiquidationEvent): void {
-    const timestamp = event.timestamp ?? event.createdAt;
-    const qty = event.qty ?? event.quantity;
-    const usdValue = event.usdValue ?? event.notionalUsdt;
+    const timestampValue = Number(event.timestamp ?? event.createdAt);
+    const timestamp = Number.isFinite(timestampValue) ? Math.max(0, Math.floor(timestampValue)) : Date.now();
+    const qtyValue = Number(event.qty ?? event.quantity);
+    const qty = Number.isFinite(qtyValue) ? Math.max(0, round(qtyValue, 8)) : 0;
+    const usdValueInput = Number(event.usdValue ?? event.notionalUsdt);
+    const usdValue = Number.isFinite(usdValueInput) ? Math.max(0, round(usdValueInput, 2)) : 0;
+    const priceValue = Number(event.price);
+    const price = Number.isFinite(priceValue) ? Math.max(0, round(priceValue, 8)) : 0;
+    const normalizedSide = String(event.side ?? "").toLowerCase() === "short" ? "short" : "long";
+    const side = this.liquidationSideCase === "upper" ? normalizedSide.toUpperCase() : normalizedSide;
+    const existingColumns = new Set(
+      (this.database.prepare("PRAGMA table_info(liquidations)").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+    );
+    const columns = ["id", "symbol", "exchange", "side", "price", "qty", "usd_value", "timestamp"];
+    const values = ["@id", "@symbol", "@exchange", "@side", "@price", "@qty", "@usdValue", "@timestamp"];
+    const params: Record<string, unknown> = {
+      id: event.id,
+      symbol: event.symbol,
+      exchange: event.exchange,
+      side,
+      price,
+      qty,
+      usdValue,
+      timestamp
+    };
+    const legacyValues: Record<string, [string, unknown]> = {
+      amount: ["@amount", qty],
+      quantity: ["@quantity", qty],
+      notional_usdt: ["@notionalUsdt", usdValue],
+      created_at: ["@createdAt", timestamp]
+    };
+    for (const [column, [placeholder, value]] of Object.entries(legacyValues)) {
+      if (existingColumns.has(column)) {
+        columns.push(column);
+        values.push(placeholder);
+        params[placeholder.slice(1)] = value;
+      }
+    }
     this.database
       .prepare(
         `INSERT OR IGNORE INTO liquidations
-          (id, symbol, exchange, side, price, qty, usd_value, timestamp)
-         VALUES (@id, @symbol, @exchange, @side, @price, @qty, @usdValue, @timestamp)`
+          (${columns.join(", ")})
+         VALUES (${values.join(", ")})`
       )
-      .run({
-        id: event.id,
-        symbol: event.symbol,
-        exchange: event.exchange,
-        side: event.side.toUpperCase(),
-        price: event.price,
-        qty,
-        usdValue,
-        timestamp
-      });
+      .run(params);
     this.database
       .prepare(
         `DELETE FROM liquidations
@@ -631,6 +667,15 @@ export class TerminalDatabase {
   }
 
   private migrateLiquidations(): void {
+    const tableSql =
+      this.database
+        .prepare<[string], { sql: string }>(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?"
+        )
+        .get("liquidations")?.sql ?? "";
+    const allowsLower = /'long'/.test(tableSql) && /'short'/.test(tableSql);
+    const allowsUpper = /'LONG'/.test(tableSql) && /'SHORT'/.test(tableSql);
+    this.liquidationSideCase = allowsUpper && !allowsLower ? "upper" : "lower";
     const existing = new Set(
       (this.database.prepare("PRAGMA table_info(liquidations)").all() as Array<{ name: string }>).map(
         (column) => column.name
@@ -660,6 +705,13 @@ export class TerminalDatabase {
          WHERE qty = 0`
       );
     }
+    if (existing.has("amount")) {
+      this.database.exec(
+        `UPDATE liquidations
+         SET qty = COALESCE(NULLIF(qty, 0), amount)
+         WHERE qty = 0`
+      );
+    }
     if (existing.has("notional_usdt")) {
       this.database.exec(
         `UPDATE liquidations
@@ -667,11 +719,12 @@ export class TerminalDatabase {
          WHERE usd_value = 0`
       );
     }
+    const normalizedSideExpression = this.liquidationSideCase === "upper" ? "UPPER(side)" : "LOWER(side)";
     this.database.exec(
       `UPDATE liquidations
-       SET side = UPPER(side),
+       SET side = ${normalizedSideExpression},
            timestamp = COALESCE(NULLIF(timestamp, 0), strftime('%s', 'now') * 1000)
-       WHERE side != UPPER(side) OR timestamp = 0`
+       WHERE side != ${normalizedSideExpression} OR timestamp = 0`
     );
     this.database.exec(
       `CREATE INDEX IF NOT EXISTS idx_liquidations_timestamp ON liquidations(timestamp DESC)`
@@ -726,8 +779,19 @@ export class TerminalDatabase {
       priceChangePercent: row.price_change_percent,
       status: row.status,
       tpHit: row.tp_hit,
-      metadata: JSON.parse(row.metadata) as Record<string, unknown>
+      metadata: this.parseMetadata(row.metadata)
     };
+  }
+
+  private parseMetadata(value: string): Record<string, unknown> {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
   }
 
   private mapLiquidation(row: LiquidationRow): LiquidationEvent {

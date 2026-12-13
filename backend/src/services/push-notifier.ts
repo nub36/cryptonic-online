@@ -6,12 +6,12 @@ import {
 } from "web-push";
 import type { LiquidationEvent, TradingSignal, WebPushSubscription } from "../types.js";
 import type { TerminalDatabase } from "../database/database.js";
+import { assertPublicPushEndpoint } from "../security.js";
 
 export type PushNotifierOptions = {
   vapidPublicKey?: string;
   vapidPrivateKey?: string;
   vapidSubject: string;
-  minLiquidationUsd: number;
   siteUrl: string;
 };
 
@@ -35,10 +35,11 @@ const strategyLabels: Record<TradingSignal["strategy"], string> = {
 };
 
 function formatUsd(value: number): string {
+  const maximumFractionDigits = Math.abs(value) > 0 && Math.abs(value) < 100 ? 2 : 0;
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 0
+    maximumFractionDigits
   }).format(value);
 }
 
@@ -70,8 +71,8 @@ export function buildLiquidationPushPayload(
   return {
     title: `💥 ${event.exchange}: Ликвидация ${side} ${formatUsd(usdValue)}`,
     body: `${event.symbol} @ ${formatPrice(event.price)}`,
-    icon: `${siteUrl.replace(/\/$/, "")}/icon.svg`,
-    badge: `${siteUrl.replace(/\/$/, "")}/badge.svg`,
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
     tag: `liquidation-${event.id}`,
     renotify: true,
     data: { url }
@@ -90,8 +91,8 @@ export function buildSignalPushPayload(
   return {
     title: `${strategyLabels[signal.strategy]}: ${signal.symbol}`,
     body: `Entry ${formatPrice(signal.entryPrice)} · TP1 ${formatPrice(signal.tp1)} · TP2 ${formatPrice(signal.tp2)}${typeof signal.tp3 === "number" && signal.tp3 !== signal.tp2 ? ` · TP3 ${formatPrice(signal.tp3)}` : ""} · SL ${formatPrice(signal.stopLoss)}`,
-    icon: `${siteUrl.replace(/\/$/, "")}/icon.svg`,
-    badge: `${siteUrl.replace(/\/$/, "")}/badge.svg`,
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
     tag: `signal-${signal.id}`,
     renotify: true,
     data: { url }
@@ -100,7 +101,6 @@ export function buildSignalPushPayload(
 
 export class PushNotifier {
   private readonly vapidPublicKey: string;
-  private readonly minLiquidationUsd: number;
   private readonly siteUrl: string;
 
   constructor(
@@ -119,7 +119,6 @@ export class PushNotifier {
         : undefined;
     const keys = configured ?? stored ?? generateVAPIDKeys();
     this.vapidPublicKey = keys.publicKey;
-    this.minLiquidationUsd = options.minLiquidationUsd;
     this.siteUrl = options.siteUrl.replace(/\/$/, "");
     database.setSetting("web_push_vapid_public_key", keys.publicKey);
     database.setSetting("web_push_vapid_private_key", keys.privateKey);
@@ -130,7 +129,8 @@ export class PushNotifier {
     return this.vapidPublicKey;
   }
 
-  subscribe(subscription: WebPushSubscription): void {
+  async subscribe(subscription: WebPushSubscription): Promise<void> {
+    await assertPublicPushEndpoint(subscription.endpoint);
     this.database.upsertPushSubscription(subscription);
   }
 
@@ -139,8 +139,6 @@ export class PushNotifier {
   }
 
   async notifyLiquidation(event: LiquidationEvent): Promise<void> {
-    const usdValue = event.usdValue ?? event.notionalUsdt;
-    if (usdValue < this.minLiquidationUsd) return;
     await this.send(buildLiquidationPushPayload(event, this.siteUrl));
   }
 
@@ -153,14 +151,18 @@ export class PushNotifier {
     await Promise.allSettled(
       subscriptions.map(async (subscription) => {
         try {
+          await assertPublicPushEndpoint(subscription.endpoint);
           await sendNotification(subscription, JSON.stringify(payload), {
             TTL: 3_600,
             urgency: "high"
           });
         } catch (error) {
           if (
-            error instanceof WebPushError &&
-            (error.statusCode === 404 || error.statusCode === 410)
+            (error instanceof WebPushError &&
+              (error.statusCode === 404 || error.statusCode === 410)) ||
+            (error instanceof Error &&
+              (error.message === "Unsafe push endpoint" ||
+                error.message === "Push endpoint resolves to a private address"))
           ) {
             this.database.removePushSubscription(subscription.endpoint);
           } else {

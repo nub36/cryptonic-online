@@ -204,7 +204,6 @@ export function SettingsModal() {
           {numberField("Impulse lookback", "impulseCandles", "candles")}
           {numberField("Signal cooldown", "signalCooldownMinutes", "min")}
           {numberField("Min 24H volume", "min24hVolumeUsdt", "USDT", 1_000_000)}
-          {numberField("Min liquidation", "minLiquidationUsdt", "USDT", 10_000)}
           {numberField("Tracked symbols", "maxTrackedSymbols", "top")}
           {numberField("Cascade threshold", "liquidationCascadeCount", "events")}
           {numberField("Cascade window", "liquidationCascadeWindowSeconds", "sec")}

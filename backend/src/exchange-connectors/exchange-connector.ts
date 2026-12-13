@@ -10,6 +10,29 @@ const exchangeConstructors: Record<ExchangeName, new () => Exchange> = {
   bingx: ccxt.bingx
 };
 
+type SafeMarket = {
+  active?: boolean;
+  base?: string;
+  quote?: string;
+  symbol?: string;
+  id?: string;
+};
+
+export function findExchangeMarket(
+  markets: Record<string, unknown> | undefined,
+  symbol: string,
+  lookup: (symbol: string) => unknown = () => undefined
+): SafeMarket | undefined {
+  const direct = markets?.[symbol];
+  if (direct && typeof direct === "object") return direct as SafeMarket;
+  try {
+    const market = lookup(symbol);
+    return market && typeof market === "object" ? (market as SafeMarket) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class ExchangeConnector {
   readonly name: ExchangeName;
   private readonly exchange: Exchange;
@@ -28,35 +51,35 @@ export class ExchangeConnector {
     await this.exchange.loadMarkets();
     const tickers = await this.exchange.fetchTickers();
     const now = Date.now();
-
-    return Object.values(tickers)
-      .filter((ticker) => {
-        const market = ticker.symbol ? this.exchange.market(ticker.symbol) : undefined;
-        return (
-          market?.active !== false &&
-          market?.quote === "USDT" &&
-          typeof ticker.last === "number" &&
-          ticker.last > 0 &&
-          (ticker.quoteVolume ?? 0) >= min24hVolumeUsdt
-        );
-      })
-      .map((ticker) => {
-        const market = this.exchange.market(ticker.symbol!);
-        const bid = ticker.bid ?? ticker.last!;
-        const ask = ticker.ask ?? ticker.last!;
-        const midpoint = (bid + ask) / 2;
-        return {
-          exchange: this.name,
-          symbol: ticker.symbol!,
-          base: market.base,
-          quote: market.quote,
-          lastPrice: round(ticker.last!, 8),
-          priceChangePercent24h: round(ticker.percentage ?? 0, 4),
-          quoteVolume24h: Math.round(ticker.quoteVolume ?? 0),
-          spreadBps: midpoint > 0 ? round(((ask - bid) / midpoint) * 10_000, 2) : 0,
-          timestamp: ticker.timestamp ?? now
-        };
+    const snapshots: MarketSnapshot[] = [];
+    for (const ticker of Object.values(tickers)) {
+      if (!ticker.symbol || typeof ticker.last !== "number" || ticker.last <= 0) continue;
+      const market = this.safeMarket(ticker.symbol);
+      if (
+        !market ||
+        market.active === false ||
+        market.quote !== "USDT" ||
+        !market.base ||
+        (ticker.quoteVolume ?? 0) < min24hVolumeUsdt
+      ) {
+        continue;
+      }
+      const bid = ticker.bid ?? ticker.last;
+      const ask = ticker.ask ?? ticker.last;
+      const midpoint = (bid + ask) / 2;
+      snapshots.push({
+        exchange: this.name,
+        symbol: ticker.symbol,
+        base: market.base,
+        quote: market.quote,
+        lastPrice: round(ticker.last, 8),
+        priceChangePercent24h: round(ticker.percentage ?? 0, 4),
+        quoteVolume24h: Math.round(ticker.quoteVolume ?? 0),
+        spreadBps: midpoint > 0 ? round(((ask - bid) / midpoint) * 10_000, 2) : 0,
+        timestamp: ticker.timestamp ?? now
       });
+    }
+    return snapshots;
   }
 
   async getCandles(symbol: string, timeframe: Timeframe, limit = 120): Promise<Candle[]> {
@@ -86,6 +109,14 @@ export class ExchangeConnector {
       if (match?.symbol) return match.symbol;
     }
     return symbol;
+  }
+
+  private safeMarket(symbol: string): SafeMarket | undefined {
+    return findExchangeMarket(
+      this.exchange.markets as Record<string, unknown> | undefined,
+      symbol,
+      (candidate) => this.exchange.market(candidate)
+    );
   }
 
   async close(): Promise<void> {

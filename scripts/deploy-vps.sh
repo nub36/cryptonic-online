@@ -86,6 +86,7 @@ if [[ ! -f .env ]]; then
   cp .env.example .env
   sed -i 's/^NODE_ENV=.*/NODE_ENV=production/' .env
 fi
+chmod 600 .env
 
 if docker compose version >/dev/null 2>&1; then
   docker compose down --remove-orphans

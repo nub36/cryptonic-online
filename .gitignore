@@ -1,7 +1,13 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
 *.log
+*.key
+*.pem
+*.p12
+*.pfx
 .DS_Store
 coverage/
 backend/data/*.db

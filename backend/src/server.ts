@@ -12,18 +12,29 @@ import { SignalEngine } from "./signal-engine/signal-engine.js";
 import { SettingsService } from "./settings-service.js";
 import type { TerminalSettings, TradingSignal } from "./types.js";
 import { createLogger } from "./utils.js";
+import { registerSecurity } from "./security.js";
 import { RealtimeServer } from "./websocket-server/websocket-server.js";
 
 const logger = createLogger("server");
 const app = Fastify({
   logger: false,
   trustProxy: true,
-  bodyLimit: 1_000_000
+  bodyLimit: 64 * 1024
 });
 
 await app.register(cors, {
-  origin: true,
-  credentials: true
+  origin: config.allowedOrigins,
+  credentials: false,
+  methods: ["GET", "POST", "PATCH", "OPTIONS"],
+  allowedHeaders: ["Accept", "Content-Type"],
+  exposedHeaders: ["Content-Disposition", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"],
+  maxAge: 86_400
+});
+
+registerSecurity(app, {
+  allowedOrigins: config.allowedOrigins,
+  isProduction: config.NODE_ENV === "production",
+  rateLimits: config.security.rateLimits
 });
 
 const database = new TerminalDatabase(config.databasePath);
@@ -44,7 +55,12 @@ const defaultSettings: TerminalSettings = {
 const settingsService = new SettingsService(defaultSettings, database);
 const exchangeManager = new ExchangeManager(settingsService.get().enabledExchanges);
 const pushNotifier = new PushNotifier(database, config.webPush);
-const realtimeServer = new RealtimeServer(app.server);
+const realtimeServer = new RealtimeServer(app.server, {
+  allowedOrigins: config.allowedOrigins,
+  maxConnectionsPerIp: config.security.websocket.maxConnectionsPerIp,
+  messagesPerMinute: config.security.websocket.messagesPerMinute,
+  trustProxy: true
+});
 let signalSink: (signal: TradingSignal) => void = () => undefined;
 const signalEngine = new SignalEngine(settingsService.get(), (signal) => signalSink(signal));
 const marketData = new MarketDataService(
@@ -61,7 +77,6 @@ signalSink = (signal) => {
 const liquidationTracker = new LiquidationTracker(
   database,
   {
-    minLiquidationUsdt: settingsService.get().minLiquidationUsdt,
     cascadeCount: settingsService.get().liquidationCascadeCount,
     cascadeWindowSeconds: settingsService.get().liquidationCascadeWindowSeconds,
     streams: config.liquidations

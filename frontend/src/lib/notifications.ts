@@ -5,8 +5,6 @@ import type {
   TradingSignal
 } from "../types";
 
-export const LARGE_LIQUIDATION_USD = 50_000;
-
 export function liquidationUsdValue(liquidation: LiquidationEvent): number {
   return liquidation.usdValue ?? liquidation.notionalUsdt ?? 0;
 }
@@ -34,11 +32,7 @@ export function buildNotificationItems({
     }));
 
   const liquidationItems: NotificationItem[] = liquidations
-    .filter(
-      (liquidation) =>
-        liquidationUsdValue(liquidation) >= LARGE_LIQUIDATION_USD &&
-        liquidation.createdAt > clearedAt
-    )
+    .filter((liquidation) => liquidation.createdAt > clearedAt)
     .map((liquidation) => ({
       id: `liquidation:${liquidation.id}`,
       type: "liquidation",

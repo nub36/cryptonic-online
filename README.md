@@ -53,19 +53,17 @@ cryptonic-terminal/
 └── scripts/                       VPS, cleanup, GitHub automation
 ```
 
-## VPS One-Command Deploy
+## VPS Deploy
 
-After the repository is pushed to `https://github.com/nub36/cryptonic-online.git`, run this single command on the VPS console:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/nub36/cryptonic-online/main/deploy.sh | sudo bash
-```
-
-The standalone `deploy.sh` performs the requested cleanup, installs Docker/Nginx/Certbot, clones `nub36/cryptonic-online`, creates the Let's Encrypt certificate for `cryptonic.online`, and starts the Compose stack. If raw-file access is unavailable, use:
+After the repository is pushed to `https://github.com/nub36/cryptonic-online.git`, clone it on the VPS and review the root script before executing it with elevated privileges:
 
 ```bash
-git clone https://github.com/nub36/cryptonic-online.git /opt/cryptonic-online && sudo bash /opt/cryptonic-online/deploy.sh
+git clone https://github.com/nub36/cryptonic-online.git /opt/cryptonic-online
+less /opt/cryptonic-online/deploy.sh
+sudo bash /opt/cryptonic-online/deploy.sh
 ```
+
+The standalone `deploy.sh` performs the requested cleanup, installs Docker/Nginx/Certbot, creates the Let's Encrypt certificate for `cryptonic.online`, and starts the Compose stack.
 
 ## Signal Engine
 
@@ -180,6 +178,13 @@ It stops all Docker containers and deletes all Docker volumes, as requested. SSH
 ```bash
 RUN_VPS_CLEANUP=0 ./scripts/deploy-vps.sh
 ```
+
+## Security Configuration
+
+- Copy `.env.example` to `.env`, set `ALLOWED_ORIGINS` to exact browser origins, and keep VAPID keys secret.
+- Restrict the environment file with `chmod 600 .env`.
+- Keep TLS enabled at Nginx and verify CSP, HSTS and CORS headers after every deployment.
+- The application has no cookie-based sessions. Cross-origin browser access is denied unless an origin is explicitly allowed.
 
 ## Operations
 

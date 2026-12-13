@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildNotificationItems,
-  LARGE_LIQUIDATION_USD,
   liquidationUsdValue
 } from "../src/lib/notifications";
 import type {
@@ -23,8 +22,8 @@ function liquidation(overrides: Partial<LiquidationEvent>): LiquidationEvent {
   return {
     id: "liquidation",
     createdAt: 1_000,
-    usdValue: LARGE_LIQUIDATION_USD,
-    notionalUsdt: LARGE_LIQUIDATION_USD,
+    usdValue: 0,
+    notionalUsdt: 0,
     ...overrides
   } as LiquidationEvent;
 }
@@ -37,7 +36,7 @@ describe("notification center data", () => {
     min_max_liquidity_ob: true
   };
 
-  it("filters disabled strategies, small liquidations and cleared events", () => {
+  it("filters disabled strategies and cleared events while keeping every liquidation", () => {
     const items = buildNotificationItems({
       signals: [
         signal({ id: "visible", createdAt: 3_000 }),
@@ -53,7 +52,11 @@ describe("notification center data", () => {
       clearedAt: 950
     });
 
-    expect(items.map((item) => item.id)).toEqual(["signal:visible", "liquidation:large"]);
+    expect(items.map((item) => item.id)).toEqual([
+      "liquidation:small",
+      "signal:visible",
+      "liquidation:large"
+    ]);
   });
 
   it("sorts newest first and limits the feed", () => {
