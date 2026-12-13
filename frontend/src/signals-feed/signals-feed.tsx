@@ -102,15 +102,15 @@ export function SignalsFeed({
           value={filters.signalStrategy}
           options={[
             { value: "all", label: "Все стратегии" },
-            { value: "smc_sniper", label: strategyPresentation.smc_sniper.label },
-            { value: "bollinger_breakout", label: strategyPresentation.bollinger_breakout.label },
-            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.label },
-            { value: "min_max_liquidity_ob", label: strategyPresentation.min_max_liquidity_ob.label }
+            { value: "smc_sniper", label: strategyPresentation.smc_sniper.shortLabel },
+            { value: "bollinger_breakout", label: strategyPresentation.bollinger_breakout.shortLabel },
+            { value: "liquidation_reversal", label: strategyPresentation.liquidation_reversal.shortLabel },
+            { value: "min_max_liquidity_ob", label: strategyPresentation.min_max_liquidity_ob.shortLabel }
           ]}
           onChange={(value) => setFilters({ signalStrategy: value })}
         />
         <div className="mt-3 border-t border-white/[0.055] pt-3">
-          <StrategyToggles />
+          <StrategyToggles compact />
         </div>
 
         <div className="mt-2 grid grid-cols-2 gap-2">

@@ -12,19 +12,19 @@ const statusPresentation: Record<SignalStatus, { label: string; className: strin
     className: "bg-terminal-cyan/10 text-terminal-cyan"
   },
   breakeven_protected: {
-    label: "BREAKEVEN_PROTECTED",
+    label: "BE",
     className: "bg-blue-400/10 text-blue-300"
   },
   tp1_hit: {
-    label: "TP1 достигнут",
+    label: "TP1",
     className: "bg-terminal-green/10 text-terminal-green"
   },
   tp2_hit: {
-    label: "TP2 достигнут",
+    label: "TP2",
     className: "bg-terminal-green/10 text-terminal-green"
   },
   sl_hit: {
-    label: "Stop Loss",
+    label: "SL",
     className: "bg-terminal-red/10 text-terminal-red"
   },
   expired: {
@@ -32,11 +32,11 @@ const statusPresentation: Record<SignalStatus, { label: string; className: strin
     className: "bg-white/[0.06] text-slate-500"
   },
   closed_tp: {
-    label: "Закрыт по TP",
+    label: "TP",
     className: "bg-terminal-green/10 text-terminal-green"
   },
   closed_sl: {
-    label: "Выбит по SL",
+    label: "SL",
     className: "bg-terminal-red/10 text-terminal-red"
   }
 };
@@ -65,119 +65,108 @@ export function SignalCard({
       type="button"
       onClick={onClick}
       className={cn(
-        "w-full rounded-xl border p-3 text-left transition",
+        "w-full rounded-xl border p-2.5 text-left transition",
         selected
           ? "border-terminal-cyan/35 bg-terminal-cyan/[0.07] shadow-glow"
           : "border-white/[0.06] bg-white/[0.018] hover:border-white/[0.12] hover:bg-white/[0.035]"
       )}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span
-              className={cn(
-                "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-                isDump ? "bg-terminal-red/10 text-terminal-red" : "bg-terminal-green/10 text-terminal-green"
-              )}
-            >
-              {isDump ? <ArrowDownRight className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
-            </span>
-            <div className="min-w-0">
-              <div className="truncate font-mono text-xs font-semibold text-white">{signal.symbol}</div>
-              <div className="mt-0.5 truncate text-[9px] uppercase tracking-[0.12em] text-slate-600">
-                {signal.exchange} · {signal.timeframe} · {signal.mode}
-              </div>
-            </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className={cn(
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+            isDump ? "bg-terminal-red/10 text-terminal-red" : "bg-terminal-green/10 text-terminal-green"
+          )}
+        >
+          {isDump ? <ArrowDownRight className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-mono text-[11px] font-semibold text-white">{signal.symbol}</span>
+            <Badge tone={isDump ? "red" : "green"} className="shrink-0 px-1.5 py-0.5 text-[8px] tracking-[0.06em]">
+              {isDump ? "DUMP" : "PUMP"}
+            </Badge>
+          </div>
+          <div className="mt-0.5 truncate text-[8px] uppercase tracking-[0.08em] text-slate-600">
+            {signal.exchange} · {signal.timeframe} · {signal.mode}
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
-          <Badge tone={isDump ? "red" : "green"}>{isDump ? "Dump" : "Pump"}</Badge>
-          <span className="font-mono text-[9px] text-slate-500">{signal.confidence}% confidence</span>
+          <span className={cn(
+            "rounded-md border border-white/[0.07] px-1.5 py-0.5 text-[8px] font-semibold",
+            status.className
+          )}>
+            {status.label}
+          </span>
+          <span className="font-mono text-[8px] text-slate-500">{signal.confidence}%</span>
         </div>
       </div>
 
-      <div className="mt-2">
-        <Badge tone="neutral" className={strategy.className}>
+      <div className="mt-1.5 min-w-0">
+        <Badge tone="neutral" className={cn("max-w-full truncate px-1.5 py-0.5 text-[8px] tracking-[0.04em]", strategy.className)}>
           {strategy.label}
           {minMax ? ` · ${minMax.grade}` : ""}
         </Badge>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-terminal-950/45 p-2 font-mono text-[9px] sm:grid-cols-4">
-        <div>
-          <div className="text-slate-600">ENTRY</div>
-          <div className="mt-0.5 text-blue-300">{formatPrice(signal.entryPrice)}</div>
-        </div>
-        <div>
-          <div className="text-slate-600">TP 1</div>
-          <div className="mt-0.5 text-terminal-green">{formatPrice(signal.tp1)}</div>
-        </div>
-        <div>
-          <div className="text-slate-600">TP 2</div>
-          <div className="mt-0.5 text-terminal-green">{formatPrice(signal.tp2)}</div>
-        </div>
-        <div>
-          <div className="text-slate-600">STOP</div>
-          <div className="mt-0.5 text-terminal-red">{formatPrice(signal.stopLoss)}</div>
-        </div>
+      <div className="mt-2 grid grid-cols-4 gap-1 rounded-lg bg-terminal-950/45 p-1.5 font-mono">
+        {[
+          ["ENTRY", signal.entryPrice, "text-blue-300"],
+          ["TP 1", signal.tp1, "text-terminal-green"],
+          ["TP 2", signal.tp2, "text-terminal-green"],
+          ["STOP", signal.stopLoss, "text-terminal-red"]
+        ].map(([label, value, tone]) => (
+          <div key={label} className="min-w-0">
+            <div className="truncate text-[7px] text-slate-600">{label}</div>
+            <div className={cn("mt-0.5 truncate text-[9px]", tone)}>{formatPrice(Number(value))}</div>
+          </div>
+        ))}
       </div>
 
       {minMax ? (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.04] px-2.5 py-2 text-[9px]">
-          <span className="font-semibold uppercase tracking-[0.12em] text-emerald-300">
+        <div className="mt-1.5 flex min-w-0 items-center gap-2 overflow-hidden text-[8px]">
+          <span className="truncate font-semibold uppercase tracking-[0.08em] text-emerald-300">
             FSM {minMaxStateLabel(signal.status, minMax.fsmState)}
           </span>
-          <span className="font-mono text-slate-500">
+          <span className="shrink-0 font-mono text-slate-500">
             R:R 1:{minMax.trade?.riskReward.toFixed(2) ?? averageRR.toFixed(2)}
           </span>
           {minMax.zone ? (
-            <span className="font-mono text-slate-500">
+            <span className="shrink-0 font-mono text-slate-500">
               {minMax.zone.kind} {formatPrice(minMax.zone.price)}
             </span>
           ) : null}
         </div>
       ) : null}
 
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[9px] text-slate-500">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="flex items-center gap-1">
-            <Droplets className="h-3 w-3" /> RVOL {signal.rvol.toFixed(1)}x
-          </span>
-          <span className="flex items-center gap-1">
-            <Gauge className="h-3 w-3" /> BODY {signal.candleBodyRatio.toFixed(0)}%
-          </span>
-          <span className="flex items-center gap-1">
-            <Target className="h-3 w-3" /> R:R 1:{averageRR.toFixed(1)}
-          </span>
-        </div>
-        <span className="flex items-center gap-1">
-          <Clock3 className="h-3 w-3" /> {formatDateTime(signal.createdAt)}
+      <div className="mt-1.5 flex min-w-0 items-center gap-2 overflow-hidden text-[8px] text-slate-500">
+        <span className="flex shrink-0 items-center gap-1">
+          <Droplets className="h-3 w-3" /> RVOL {signal.rvol.toFixed(1)}x
+        </span>
+        <span className="flex shrink-0 items-center gap-1">
+          <Gauge className="h-3 w-3" /> BODY {signal.candleBodyRatio.toFixed(0)}%
+        </span>
+        <span className="flex shrink-0 items-center gap-1">
+          <Target className="h-3 w-3" /> 1:{averageRR.toFixed(1)}
+        </span>
+        <span className="ml-auto flex min-w-0 items-center gap-1 truncate">
+          <Clock3 className="h-3 w-3 shrink-0" />
+          <span className="truncate">{formatDateTime(signal.createdAt)}</span>
         </span>
       </div>
 
-      <div
-        className={cn(
-          "mt-2 rounded-md px-2 py-1 text-center text-[9px] font-semibold uppercase tracking-[0.12em]",
-          status.className
-        )}
-      >
-        {status.label}
-        {signal.status === "tp1_hit" || signal.status === "tp2_hit" ? ` · TP${signal.tpHit}` : ""}
-      </div>
-
+      <div className="mt-1.5 flex min-w-0 items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-[8px] text-slate-600">
+          {status.label}
+          {signal.status === "tp1_hit" || signal.status === "tp2_hit" ? ` · TP${signal.tpHit}` : ""}
+          {Math.abs(signal.priceChangePercent) > 0 ? ` · Импульс ${formatPercent(signal.priceChangePercent)}` : ""}
+        </span>
         {signal.status !== "active" ? (
-        <div className="mt-2 grid grid-cols-3 gap-2 text-center font-mono text-[9px] text-slate-600">
-          <span>MAE {signal.maePercent.toFixed(2)}%</span>
-          <span>MFE {signal.mfePercent.toFixed(2)}%</span>
-          <span>{Math.round(signal.durationMinutes)} min</span>
-        </div>
-      ) : null}
-
-      {Math.abs(signal.priceChangePercent) > 0 ? (
-        <div className="mt-2 text-right text-[9px] text-slate-600">
-          Импульс {formatPercent(signal.priceChangePercent)}
-        </div>
-      ) : null}
+          <span className="shrink-0 font-mono text-[8px] text-slate-600">
+            MAE {signal.maePercent.toFixed(2)}% · MFE {signal.mfePercent.toFixed(2)}% · {Math.round(signal.durationMinutes)}m
+          </span>
+        ) : null}
+      </div>
     </button>
   );
 }

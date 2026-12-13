@@ -20,7 +20,7 @@ export function BottomSheet({
 
   return (
     <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4">
-      <Card className="max-h-[88dvh] w-full max-w-3xl overflow-hidden rounded-t-2xl sm:rounded-xl">
+      <Card className="max-h-[92dvh] w-full max-w-3xl overflow-hidden rounded-t-2xl sm:rounded-xl">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/15 sm:hidden" />
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-5 sm:py-4">
           <div className="min-w-0">
@@ -35,7 +35,7 @@ export function BottomSheet({
             <X className="h-4 w-4" />
           </Button>
         </div>
-        <div className="max-h-[calc(88dvh-72px)] overflow-y-auto overflow-x-hidden p-3 sm:p-5">
+        <div className="max-h-[calc(92dvh-72px)] overflow-y-auto overflow-x-hidden p-2 sm:p-4">
           {children}
         </div>
       </Card>

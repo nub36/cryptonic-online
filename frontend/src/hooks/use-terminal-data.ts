@@ -24,7 +24,7 @@ export function useTerminalData(): void {
     void Promise.all([
       apiGet<MarketSnapshot[]>("/api/markets?limit=100"),
       apiGet<TradingSignal[]>("/api/signals?limit=100"),
-      apiGet<LiquidationEvent[]>("/api/liquidations?limit=100"),
+      apiGet<LiquidationEvent[]>("/api/liquidations?limit=500&min_usd=5000"),
       apiGet<SignalStats>("/api/stats"),
       apiGet<TerminalSettings>("/api/settings")
     ])

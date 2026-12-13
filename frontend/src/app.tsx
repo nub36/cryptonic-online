@@ -236,7 +236,7 @@ export function App() {
         eyebrow="Derivatives flow"
         onClose={() => setSheet(null)}
       >
-        <LiquidationStream />
+        <LiquidationStream embedded />
       </BottomSheet>
 
       <BottomSheet

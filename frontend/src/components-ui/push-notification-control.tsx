@@ -59,7 +59,7 @@ export function PushNotificationControl({ compact = false }: { compact?: boolean
     <div
       className={
         compact
-          ? "flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3"
+          ? "flex flex-col items-stretch gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
           : "flex items-center justify-between gap-3 rounded-xl border border-terminal-cyan/15 bg-terminal-cyan/[0.04] p-3"
       }
     >
@@ -79,6 +79,7 @@ export function PushNotificationControl({ compact = false }: { compact?: boolean
       <Button
         variant={enabled ? "danger" : "primary"}
         size="sm"
+        className={compact ? "w-full sm:w-auto" : undefined}
         disabled={busy || !isPushSupported() || permission === "denied"}
         onClick={() => void toggle()}
       >

@@ -5,7 +5,7 @@ import type { SignalStrategy } from "../types";
 
 const strategyKeys = Object.keys(strategyPresentation) as SignalStrategy[];
 
-export function StrategyToggles() {
+export function StrategyToggles({ compact = false }: { compact?: boolean }) {
   const activeStrategies = useTerminalStore((state) => state.activeStrategies);
   const setStrategyEnabled = useTerminalStore((state) => state.setStrategyEnabled);
 
@@ -20,7 +20,7 @@ export function StrategyToggles() {
         </div>
         <span className="text-[9px] uppercase tracking-[0.12em] text-slate-600">Local</span>
       </div>
-      <div className="space-y-2">
+      <div className={compact ? "grid grid-cols-1 gap-1.5 sm:grid-cols-2" : "space-y-2"}>
         {strategyKeys.map((strategy) => {
           const presentation = strategyPresentation[strategy];
           const enabled = activeStrategies[strategy];
@@ -31,24 +31,32 @@ export function StrategyToggles() {
               role="switch"
               aria-checked={enabled}
               onClick={() => setStrategyEnabled(strategy, !enabled)}
-              className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${
+              className={`flex w-full items-center justify-between gap-2 rounded-xl border text-left transition ${
+                compact ? "p-2" : "p-3"
+              } ${
                 enabled
                   ? `${presentation.className} border`
                   : "border-white/[0.07] bg-white/[0.015] text-slate-600"
               }`}
             >
-              <span className="min-w-0 text-[10px] font-semibold">{presentation.label}</span>
+                <span className={compact ? "min-w-0 truncate text-[9px] font-semibold" : "min-w-0 text-[10px] font-semibold"}>
+                  {compact ? presentation.shortLabel : presentation.label}
+                </span>
               <span
-                className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition ${
+                className={`flex shrink-0 items-center rounded-full p-0.5 transition ${
+                  compact ? "h-4 w-7" : "h-5 w-9"
+                } ${
                   enabled ? "bg-white/20" : "bg-white/[0.08]"
                 }`}
               >
                 <span
-                  className={`flex h-4 w-4 items-center justify-center rounded-full transition ${
+                  className={`flex items-center justify-center rounded-full transition ${
+                    compact ? "h-3 w-3" : "h-4 w-4"
+                  } ${
                     enabled ? "translate-x-4 bg-white text-slate-900" : "translate-x-0 bg-slate-700 text-slate-500"
                   }`}
                 >
-                  {enabled ? <Check className="h-3 w-3" /> : <Minus className="h-3 w-3" />}
+                  {enabled ? <Check className={compact ? "h-2.5 w-2.5" : "h-3 w-3"} /> : <Minus className={compact ? "h-2.5 w-2.5" : "h-3 w-3"} />}
                 </span>
               </span>
             </button>

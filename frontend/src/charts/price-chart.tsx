@@ -18,6 +18,7 @@ import { SegmentedControl } from "../components-ui/segmented-control";
 import { apiGet } from "../lib/api";
 import { getPriceScaleFormat, sanitizeCandles } from "../lib/candle-data";
 import { formatPrice, formatUsd } from "../lib/format";
+import { buildLiquidationChartMarkers } from "../lib/liquidation-metrics";
 import {
   calculatePositionSize,
   minMaxStateLabel,
@@ -134,6 +135,7 @@ export function PriceChart() {
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
   const selected = useTerminalStore((state) => state.selected);
   const signals = useTerminalStore((state) => state.signals);
+  const liquidations = useTerminalStore((state) => state.liquidations);
   const activeStrategies = useTerminalStore((state) => state.activeStrategies);
   const selectMarket = useTerminalStore((state) => state.selectMarket);
   const pushToast = useTerminalStore((state) => state.pushToast);
@@ -397,7 +399,7 @@ export function PriceChart() {
         color: candle.close >= candle.open ? "rgba(36,199,139,.28)" : "rgba(240,82,82,.28)"
       }))
     );
-    const markers: SeriesMarker<UTCTimestamp>[] = visibleSignals
+    const signalMarkers: SeriesMarker<UTCTimestamp>[] = visibleSignals
       .filter(
         (signal) =>
           signal.symbol === selected.symbol &&
@@ -413,9 +415,17 @@ export function PriceChart() {
         text: strategyPresentation[signal.strategy].markerLabel
       }))
       .sort((left, right) => Number(left.time) - Number(right.time));
-    candleSeriesRef.current.setMarkers(markers);
+    const liquidationMarkers: SeriesMarker<UTCTimestamp>[] = buildLiquidationChartMarkers(
+      liquidations,
+      selected.symbol,
+      selected.exchange,
+      selected.timeframe
+    ).map((marker) => ({ ...marker, time: marker.time as UTCTimestamp }));
+    candleSeriesRef.current.setMarkers(
+      [...signalMarkers, ...liquidationMarkers].sort((left, right) => Number(left.time) - Number(right.time))
+    );
     if (safeCandles.length > 0) chartRef.current?.timeScale().fitContent();
-  }, [safeCandles, visibleSignals, selected]);
+  }, [safeCandles, visibleSignals, liquidations, selected]);
 
   useEffect(() => {
     const chart = chartRef.current;
